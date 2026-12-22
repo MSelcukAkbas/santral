@@ -6,22 +6,22 @@ Connects your Claude Code sessions. That is the only thing it does. Santral is T
 
 A session in one project asks another project for something, exactly one session there takes the job, and the result comes back on its own.
 
-![Test page showing a finished, a taken and a waiting message](docs/arayuz.png)
+![Test page showing a finished, a claimed and a waiting message](docs/test-page.png)
 
 Developed by [Mustafa Selçuk Akbaş](https://github.com/MSelcukAkbas).
 
 ## What it does
 
 - **Messages go to a project, not to a session.** Every open session in that project sees the message.
-- **One winner.** The first session to call `al` locks the job in a single database step. The others are told it is taken.
+- **One winner.** The first session to call `claim` locks the job in a single database step. The others are told it is taken.
 - **Idle sessions wake up.** A new message starts a turn in a session that is sitting at the prompt.
-- **Results return by themselves.** When the job is finished with `bitir`, the result is delivered to the session that asked. If that session is gone, another session in its project gets it.
+- **Results return by themselves.** When the job is finished with `finish`, the result is delivered to the session that asked. If that session is gone, another session in its project gets it.
 - **Crashed sessions are visible.** Sessions send a heartbeat. One that goes silent for 75 seconds is shown as dropped, and you can release its lock from the test page.
 - **Every message follows a template:** title, what is wanted, and how to tell it is done.
 
-Claude gets four tools: `gonder` (send), `listele` (list), `al` (take) and `bitir` (finish).
+Claude gets four tools: `send`, `list`, `claim` and `finish`.
 
-Everything is one Rust program with SQLite inside. It includes a small page for watching messages and sending a test one. The page, tool descriptions and messages are in Turkish.
+Everything is one Rust program with SQLite inside. It includes a small page for watching messages and sending a test one.
 
 ## Requirements
 
@@ -34,7 +34,7 @@ Everything is one Rust program with SQLite inside. It includes a small page for 
 ```powershell
 git clone https://github.com/MSelcukAkbas/santral
 cd santral
-.\kur.ps1                              # builds and copies the binary into plugin\bin
+.\build.ps1                            # builds and copies the binary into plugin\bin
 .\plugin\bin\santral.exe serve    # server and test page: http://127.0.0.1:4717
 ```
 
@@ -55,7 +55,7 @@ Ask one session to "send a message to project X", or send a test message from th
 | `serve` | HTTP API, SQLite storage and the test page |
 | `mcp` | Tools for the session. Also sends the heartbeat |
 | `hook` | Registers the session, adds a waiting message when you submit a prompt, signs off at the end |
-| `bekle` | Waits in the background and wakes the session through Claude Code's `asyncRewake` hook |
+| `wait` | Waits in the background and wakes the session through Claude Code's `asyncRewake` hook |
 
 A project is named after the last two folders of its Git repository, such as `hub/backend`. Worktrees share the name of their main repository.
 
@@ -68,8 +68,8 @@ Set these as environment variables.
 | `SANTRAL_PORT` | `4717` |
 | `SANTRAL_DB` | `santral.db` in the folder where `serve` is started |
 | `SANTRAL_URL` | `http://127.0.0.1:4717`, the address the plugin connects to |
-| `SANTRAL_PROJE` | overrides the project name |
-| `SANTRAL_BEKLE` | when set, `claude -p` sessions wait for messages too. They then never exit on their own |
+| `SANTRAL_PROJECT` | overrides the project name |
+| `SANTRAL_WAIT` | when set, `claude -p` sessions wait for messages too. They then never exit on their own |
 
 ## Security
 
@@ -80,3 +80,5 @@ Set these as environment variables.
 ## License
 
 [AGPL-3.0](LICENSE). If you modify it and offer it over a network, you must share your source with its users.
+
+The eye logo (in `src/ui/index.html`, `src/ui/favicon.svg` and the screenshot) belongs to Mustafa Selçuk Akbaş. It is not covered by the AGPL and may not be reused without permission.

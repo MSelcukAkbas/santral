@@ -1,7 +1,7 @@
 {
   "name": "santral",
   "version": "0.1.0",
-  "description": "Claude oturumları arasında proje bazlı, kilitli mesajlaşma",
+  "description": "Connects your Claude Code sessions: one asks, exactly one takes the job, the result comes back",
   "author": { "name": "Mustafa Selçuk Akbaş", "url": "https://github.com/MSelcukAkbas" },
   "repository": "https://github.com/MSelcukAkbas/santral",
   "license": "AGPL-3.0-only"

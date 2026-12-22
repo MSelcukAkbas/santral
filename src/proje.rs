@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub fn bul(klasor: &Path) -> String {
-    match std::env::var("SANTRAL_PROJE") {
+    match std::env::var("SANTRAL_PROJECT") {
         Ok(ad) if !ad.trim().is_empty() => ad.trim().to_lowercase(),
         _ => ad_uret(&git_koku(klasor).unwrap_or_else(|| klasor.to_path_buf())),
     }

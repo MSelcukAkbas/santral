@@ -1,14 +1,14 @@
 use santral::{istemci, mcp, sunucu};
 use std::process::ExitCode;
 
-const KULLANIM: &str = "Kullanım: santral <serve|mcp|hook|bekle>";
+const KULLANIM: &str = "Usage: santral <serve|mcp|hook|wait>";
 
 fn main() -> ExitCode {
     let sonuc = match std::env::args().nth(1).as_deref() {
         Some("serve") => sunucu::calistir(),
         Some("mcp") => mcp::calistir(),
         Some("hook") => istemci::hook(),
-        Some("bekle") => return istemci::bekle(),
+        Some("wait") => return istemci::bekle(),
         _ => Err(KULLANIM.into()),
     };
     match sonuc {

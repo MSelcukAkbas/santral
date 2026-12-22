@@ -30,7 +30,7 @@ impl Yanit {
         } else {
             Err(self.govde["hata"]
                 .as_str()
-                .unwrap_or("Sunucu bilinmeyen bir hata döndürdü.")
+                .unwrap_or("The server returned an unknown error.")
                 .to_string())
         }
     }
@@ -44,12 +44,12 @@ fn adres(yol: &str) -> String {
 
 fn coz(yanit: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Yanit, String> {
     let mut yanit =
-        yanit.map_err(|e| format!("Santral sunucusuna ulaşılamıyor ({}): {e}", adres("")))?;
+        yanit.map_err(|e| format!("Cannot reach the Santral server ({}): {e}", adres("")))?;
     let basarili = yanit.status().is_success();
     let govde = yanit
         .body_mut()
         .read_json()
-        .map_err(|e| format!("Sunucu yanıtı okunamadı: {e}"))?;
+        .map_err(|e| format!("Could not read the server response: {e}"))?;
     Ok(Yanit { basarili, govde })
 }
 
@@ -91,12 +91,12 @@ fn hook_girdisi() -> Result<(String, Oturum), String> {
         .read_to_string(&mut ham)
         .map_err(|e| e.to_string())?;
     let girdi: Value =
-        serde_json::from_str(&ham).map_err(|e| format!("Hook girdisi okunamadı: {e}"))?;
+        serde_json::from_str(&ham).map_err(|e| format!("Could not read the hook input: {e}"))?;
     let alan = |ad: &str| {
         girdi[ad]
             .as_str()
             .map(str::to_string)
-            .ok_or(format!("Hook girdisinde {ad} yok."))
+            .ok_or(format!("The hook input has no {ad}."))
     };
     let klasor = match std::env::var("CLAUDE_PROJECT_DIR") {
         Ok(k) => k,
@@ -128,7 +128,7 @@ pub fn hook() -> Result<(), String> {
         "SessionStart" => "/api/oturum",
         "UserPromptSubmit" => "/api/teslim",
         "SessionEnd" => "/api/ayril",
-        _ => return Err(format!("Desteklenmeyen hook olayı: {olay}")),
+        _ => return Err(format!("Unsupported hook event: {olay}")),
     };
     let Ok(govde) = gonder(yol, &govde_kur(&oturum), HOOK_SURESI).and_then(Yanit::sonuc) else {
         return Ok(());
@@ -147,10 +147,7 @@ fn beklenebilir_mi(giris: Option<&str>, zorla: bool) -> bool {
 
 pub fn bekle() -> ExitCode {
     let giris = std::env::var("CLAUDE_CODE_ENTRYPOINT").ok();
-    if !beklenebilir_mi(
-        giris.as_deref(),
-        std::env::var_os("SANTRAL_BEKLE").is_some(),
-    ) {
+    if !beklenebilir_mi(giris.as_deref(), std::env::var_os("SANTRAL_WAIT").is_some()) {
         return ExitCode::SUCCESS;
     }
     let oturum = match hook_girdisi() {

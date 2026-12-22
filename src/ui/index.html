@@ -1,19 +1,19 @@
 <!doctype html>
-<html lang="tr">
+<html lang="en" data-tema="koyu">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Santral</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/tokens.css">
-<script>if (matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.dataset.tema = "koyu";</script>
 <style>
 * { box-sizing: border-box; margin: 0; }
 body { background: var(--zemin); color: var(--metin); font: var(--w-normal) var(--fs-kucuk)/1.5 var(--font); padding: var(--s-6) var(--kenar) var(--s-8); }
 main, header { max-width: var(--genislik); margin-inline: auto; }
-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--s-4); margin-bottom: var(--s-6); }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s-4); margin-bottom: var(--s-6); }
 h1, h2, h3 { color: var(--baslik); letter-spacing: var(--ls-baslik); line-height: 1.15; overflow-wrap: anywhere; }
-h1 { font-size: 2rem; }
+h1 { font-size: 2rem; display: flex; align-items: center; gap: var(--s-4); }
+h1 svg { width: 72px; flex: none; }
 h1 em { font-style: normal; font-weight: var(--w-ince); }
 h1 b { color: var(--isaret); }
 h2 { font-size: 1.5rem; margin-bottom: var(--s-4); }
@@ -47,29 +47,45 @@ dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 </head>
 <body>
 <header>
-  <h1>San<em>tral</em><b>.</b></h1>
-  <p class="kucuk" id="baglanti" role="status">Bağlanıyor…</p>
+  <h1><svg xmlns="http://www.w3.org/2000/svg" class="goz-svg" viewBox="20 20 360 210" aria-hidden="true">
+<defs>
+<clipPath id="gm-goz"><path d="M80,190 C130,118 250,104 330,128 C292,172 222,206 150,206 C120,206 96,199 80,190 Z"/></clipPath>
+<mask id="gm-kapak" maskUnits="userSpaceOnUse" x="0" y="0" width="400" height="260"><rect width="400" height="260" fill="#fff"/><path d="M80,190 C130,118 250,104 330,128" fill="none" stroke="#000" stroke-width="19" stroke-linecap="round"/></mask>
+</defs>
+<path d="M40,142 C86,62 210,26 366,70 C224,50 118,84 52,148 C48,152 38,148 40,142 Z" fill="currentColor"/>
+<g stroke="currentColor" stroke-width="7" stroke-linecap="round" fill="none">
+<path d="M117.5,153.6 q3.8,-25.6 24.9,-42.6 M145.9,138.0 q4.8,-26.6 27.6,-44.4 M177.3,126.9 q5.8,-27.6 30.4,-45.9 M210.5,120.1 q6.8,-28.4 33.4,-47.4 M244.5,117.3 q7.9,-29.2 36.6,-48.6 M278.1,118.3 q9.1,-29.8 39.9,-49.6"/>
+<path d="M80,190 C130,118 250,104 330,128" stroke-width="9"/>
+<path d="M330,128 C292,172 222,206 150,206 C120,206 96,199 80,190"/>
+</g>
+<g clip-path="url(#gm-goz)"><g mask="url(#gm-kapak)" fill="currentColor"><g class="goz-iris">
+<path fill-rule="evenodd" d="M250,160a44,44 0 1,1 -88,0a44,44 0 1,1 88,0Z M224,160a18,18 0 1,0 -36,0a18,18 0 1,0 36,0Z"/>
+<circle cx="199" cy="152" r="5.5"/>
+</g></g></g>
+<g class="goz-noktalar" fill="var(--goz-nokta, #E30613)"><circle cx="296" cy="206" r="5"/><circle cx="316" cy="194" r="6"/><circle cx="338" cy="180" r="7.5"/></g>
+</svg><span>San<em>tral</em><b>.</b></span></h1>
+  <p class="kucuk" id="baglanti" role="status">Connecting…</p>
 </header>
 <main>
   <div class="yan">
     <section>
-      <h2>Test mesajı gönder</h2>
+      <h2>Send a test message</h2>
       <form id="form">
-        <label>Hedef proje<select name="hedef_proje" required></select></label>
-        <label>Başlık<input name="baslik" required maxlength="200" autocomplete="off"></label>
-        <label>İstenen<textarea name="istenen" required maxlength="4000" rows="4"></textarea></label>
-        <label>Bitti ölçütü<textarea name="bitti_olcutu" required maxlength="1000" rows="2"></textarea></label>
-        <button disabled>Gönder</button>
+        <label>Target project<select name="hedef_proje" required></select></label>
+        <label>Title<input name="baslik" required maxlength="200" autocomplete="off"></label>
+        <label>Request<textarea name="istenen" required maxlength="4000" rows="4"></textarea></label>
+        <label>Done when<textarea name="bitti_olcutu" required maxlength="1000" rows="2"></textarea></label>
+        <button disabled>Send</button>
         <p class="kucuk" id="sonuc" role="status"></p>
       </form>
     </section>
     <section>
-      <h2>Oturumlar</h2>
+      <h2>Sessions</h2>
       <ul id="oturumlar"></ul>
     </section>
   </div>
   <section>
-    <h2>Mesajlar</h2>
+    <h2>Messages</h2>
     <ul id="mesajlar"></ul>
   </section>
 </main>
@@ -77,7 +93,7 @@ dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 const $ = (id) => document.getElementById(id);
 const form = $("form");
 const hedef = form.elements.hedef_proje;
-const DURUM_ADI = { acik: "açık", dustu: "düştü", kapandi: "kapandı" };
+const DURUM_ADI = { acik: "open", dustu: "dropped", kapandi: "closed" };
 let sonVeri = "";
 
 function oge(ad, metin, sinif) {
@@ -87,20 +103,20 @@ function oge(ad, metin, sinif) {
   return e;
 }
 const kisa = (kimlik) => kimlik.slice(0, 8);
-const saat = (ms) => new Date(ms).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const saat = (ms) => new Date(ms).toLocaleString("en-GB", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 function oturumOgesi(o) {
   const li = oge("li"), sol = oge("div");
   sol.append(oge("div", o.proje), oge("div", `${kisa(o.oturum)} · ${o.klasor}`, "kucuk"));
-  li.append(sol, oge("span", o.durum === "dustu" ? `düştü · son iz ${saat(o.son_gorulme)}` : DURUM_ADI[o.durum], `kucuk ${o.durum}`));
+  li.append(sol, oge("span", o.durum === "dustu" ? `dropped · last seen ${saat(o.son_gorulme)}` : DURUM_ADI[o.durum], `kucuk ${o.durum}`));
   return li;
 }
 
 function birakDugmesi(m, alanDurumu) {
-  const dugme = oge("button", "Kilidi bırak", "ikincil");
+  const dugme = oge("button", "Release lock", "ikincil");
   dugme.type = "button";
   dugme.addEventListener("click", async () => {
-    if (alanDurumu === "acik" && !confirm("İşi alan oturum hâlâ açık. Kilidi bırakırsan aynı işi iki oturum yapabilir. Bırakılsın mı?")) return;
+    if (alanDurumu === "acik" && !confirm("The session that claimed this job is still open. If you release the lock, two sessions may do the same job. Release it?")) return;
     dugme.disabled = true;
     try {
       const yanit = await fetch(`/api/mesaj/${m.id}/birak`, { method: "POST" });
@@ -114,14 +130,14 @@ function birakDugmesi(m, alanDurumu) {
 
 function mesajOgesi(m, durumlar) {
   const li = oge("li"), ust = oge("div", undefined, "ust"), dl = oge("dl");
-  ust.append(oge("h3", m.baslik), oge("span", ...(m.bitis_zamani ? ["Bitti", "kilit bitti"] : m.alan_oturum ? ["Alındı", "kilit alindi"] : ["Bekliyor", "kilit"])));
+  ust.append(oge("h3", m.baslik), oge("span", ...(m.bitis_zamani ? ["Done", "kilit bitti"] : m.alan_oturum ? ["Claimed", "kilit alindi"] : ["Waiting", "kilit"])));
   li.append(ust, oge("p", `#${m.id} · ${m.gonderen_proje} → ${m.hedef_proje} · ${saat(m.olusturma)}`, "kucuk"));
   const satir = (ad, deger) => dl.append(oge("dt", ad), oge("dd", deger));
-  satir("İstenen", m.istenen);
-  satir("Bitti ölçütü", m.bitti_olcutu);
+  satir("Request", m.istenen);
+  satir("Done when", m.bitti_olcutu);
   const alanDurumu = durumlar[m.alan_oturum] ?? "kapandi";
-  satir("İşi alan", m.alan_oturum ? `${kisa(m.alan_oturum)} (${DURUM_ADI[alanDurumu]}) · ${saat(m.alma_zamani)}` : "Henüz kimse almadı");
-  if (m.bitis_zamani) satir("Sonuç", `${m.sonuc}\n${saat(m.bitis_zamani)}`);
+  satir("Claimed by", m.alan_oturum ? `${kisa(m.alan_oturum)} (${DURUM_ADI[alanDurumu]}) · ${saat(m.alma_zamani)}` : "No one yet");
+  if (m.bitis_zamani) satir("Result", `${m.sonuc}\n${saat(m.bitis_zamani)}`);
   li.append(dl);
   if (m.alan_oturum && !m.bitis_zamani) li.append(birakDugmesi(m, alanDurumu));
   return li;
@@ -134,7 +150,7 @@ function doldur(id, ogeler, bosMetin) {
 function hedefleriYaz(projeler) {
   const secili = hedef.value;
   if (projeler.join("\n") === [...hedef.options].map((o) => o.value).join("\n") && projeler.length) return;
-  hedef.replaceChildren(...(projeler.length ? projeler.map((p) => new Option(p, p)) : [new Option("Önce plugin'li bir oturum aç", "")]));
+  hedef.replaceChildren(...(projeler.length ? projeler.map((p) => new Option(p, p)) : [new Option("Open a session with the plugin first", "")]));
   if (projeler.includes(secili)) hedef.value = secili;
   form.querySelector("button").disabled = !projeler.length;
 }
@@ -144,15 +160,15 @@ async function yenile() {
     const yanit = await fetch("/api/durum");
     if (!yanit.ok) throw new Error(yanit.status);
     const veri = await yanit.json();
-    $("baglanti").textContent = "Sunucu çalışıyor · her saniye yenilenir";
+    $("baglanti").textContent = "Server is running · refreshes every second";
     hedefleriYaz(veri.projeler);
-    doldur("oturumlar", veri.oturumlar.map(oturumOgesi), "Henüz bağlanan oturum yok.");
+    doldur("oturumlar", veri.oturumlar.map(oturumOgesi), "No sessions yet.");
     const durumlar = Object.fromEntries(veri.oturumlar.map((o) => [o.oturum, o.durum]));
     const mesajlar = JSON.stringify([veri.mesajlar, durumlar]);
-    if (mesajlar !== sonVeri) doldur("mesajlar", veri.mesajlar.map((m) => mesajOgesi(m, durumlar)), "Henüz mesaj yok.");
+    if (mesajlar !== sonVeri) doldur("mesajlar", veri.mesajlar.map((m) => mesajOgesi(m, durumlar)), "No messages yet.");
     sonVeri = mesajlar;
   } catch {
-    $("baglanti").textContent = "Sunucuya ulaşılamıyor, yeniden deneniyor…";
+    $("baglanti").textContent = "Cannot reach the server, retrying…";
   }
 }
 
@@ -165,10 +181,10 @@ form.addEventListener("submit", async (olay) => {
       body: JSON.stringify(Object.fromEntries(new FormData(form))),
     });
     const govde = await yanit.json();
-    $("sonuc").textContent = yanit.ok ? `Mesaj #${govde.id} gönderildi.` : govde.hata;
+    $("sonuc").textContent = yanit.ok ? `Message #${govde.id} sent.` : govde.hata;
     if (yanit.ok) for (const ad of ["baslik", "istenen", "bitti_olcutu"]) form.elements[ad].value = "";
   } catch {
-    $("sonuc").textContent = "Gönderilemedi: sunucuya ulaşılamıyor.";
+    $("sonuc").textContent = "Not sent: cannot reach the server.";
   }
   yenile();
 });

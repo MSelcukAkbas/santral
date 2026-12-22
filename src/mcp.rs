@@ -16,27 +16,32 @@ pub struct Santral {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct GonderParametreleri {
-    /// Mesajın gideceği proje; listele aracının döndürdüğü ad.
+    /// Project that receives the message; a name returned by the list tool.
+    #[serde(rename = "target_project")]
     hedef_proje: String,
-    /// İşin tek satırlık adı (en çok 200 karakter).
+    /// One-line name of the job (at most 200 characters).
+    #[serde(rename = "title")]
     baslik: String,
-    /// Karşı projeden tam olarak ne istendiği ve gereken bağlam (en çok 4000 karakter).
+    /// Exactly what the other project should do, with the context it needs (at most 4000 characters).
+    #[serde(rename = "request")]
     istenen: String,
-    /// İşin bittiğinin nasıl anlaşılacağı (en çok 1000 karakter).
+    /// How to tell that the job is done (at most 1000 characters).
+    #[serde(rename = "done_when")]
     bitti_olcutu: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct AlParametreleri {
-    /// Üstlenilecek mesajın numarası.
+    /// Number of the message to claim.
     id: i64,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct BitirParametreleri {
-    /// Bu oturumun üstlendiği mesajın numarası.
+    /// Number of the message this session claimed.
     id: i64,
-    /// Yapılanın ve sonucun kısa özeti; işi isteyen oturuma iletilir (en çok 4000 karakter).
+    /// Short summary of what was done and the outcome; delivered to the session that asked (at most 4000 characters).
+    #[serde(rename = "result")]
     sonuc: String,
 }
 
@@ -49,7 +54,8 @@ struct Liste {
 #[tool_router]
 impl Santral {
     #[tool(
-        description = "Başka bir projede çalışan Claude oturumlarına şablonlu mesaj gönderir. Yalnız kullanıcı istediğinde kullan; üstlenilen işin sonucu için bitir aracını kullan. Parola, anahtar gibi gizli bilgi yazma."
+        name = "send",
+        description = "Sends a job message to the Claude sessions working in another project. Use it only when the user asks; to report the result of a claimed job, use the finish tool instead. Never include secrets such as passwords or keys."
     )]
     fn gonder(&self, Parameters(p): Parameters<GonderParametreleri>) -> Result<String, String> {
         let mesaj = YeniMesaj {
@@ -62,20 +68,21 @@ impl Santral {
         istek["gonderen"] = json!(self.oturum);
         let govde = arac_gonder("/api/mesaj", &istek)?.sonuc()?;
         Ok(format!(
-            "Mesaj #{} \"{}\" projesine gönderildi.",
+            "Message #{} was sent to project \"{}\".",
             govde["id"],
             govde["hedef_proje"].as_str().unwrap_or_default()
         ))
     }
 
     #[tool(
-        description = "Mesaj gönderilebilecek projeleri ve bu projeye gelip henüz alınmamış mesajları listeler."
+        name = "list",
+        description = "Lists the projects that can receive messages and the unclaimed messages sent to this project."
     )]
     fn listele(&self) -> Result<String, String> {
         let govde = arac_oku("/api/liste", &[("proje", &self.oturum.proje)])?.sonuc()?;
         let liste: Liste = serde_json::from_value(govde).map_err(|e| e.to_string())?;
         let mesajlar = if liste.mesajlar.is_empty() {
-            "Bekleyen mesaj yok.".into()
+            "No waiting messages.".into()
         } else {
             liste
                 .mesajlar
@@ -85,35 +92,37 @@ impl Santral {
                 .join("\n\n---\n\n")
         };
         Ok(format!(
-            "Bu oturumun projesi: {}\nBilinen projeler: {}\n\n{mesajlar}",
+            "Project of this session: {}\nKnown projects: {}\n\n{mesajlar}",
             self.oturum.proje,
             liste.projeler.join(", ")
         ))
     }
 
     #[tool(
-        description = "Projeye gelen bir mesajı üstlenir. İlk çağıran oturum işi kilitler; sonrakiler \"alınmış\" cevabını görür ve işe başlamaz."
+        name = "claim",
+        description = "Claims a message sent to this project. The first session to call it locks the job; later callers are told it is already claimed and must not start the job."
     )]
     fn al(&self, Parameters(p): Parameters<AlParametreleri>) -> Result<String, String> {
         let govde = arac_gonder(&format!("/api/mesaj/{}/al", p.id), &self.oturum)?.sonuc()?;
         let mesaj: Mesaj =
             serde_json::from_value(govde["mesaj"].clone()).map_err(|e| e.to_string())?;
         Ok(format!(
-            "Mesaj #{} artık bu oturumda.\n\n{}",
+            "Message #{} is now claimed by this session.\n\n{}",
             p.id,
             metin::ozet(&mesaj)
         ))
     }
 
     #[tool(
-        description = "Bu oturumun üstlendiği işi bitti olarak işaretler ve sonucu işi isteyen oturuma iletir. Bitti ölçütü sağlanınca ya da iş yapılamayacağı kesinleşince çağır."
+        name = "finish",
+        description = "Marks the job this session claimed as finished and delivers the result to the session that asked. Call it when the done_when condition is met, or when it is certain that the job cannot be done."
     )]
     fn bitir(&self, Parameters(p): Parameters<BitirParametreleri>) -> Result<String, String> {
         let mut istek = json!(self.oturum);
         istek["sonuc"] = json!(p.sonuc);
         arac_gonder(&format!("/api/mesaj/{}/bitir", p.id), &istek)?.sonuc()?;
         Ok(format!(
-            "Mesaj #{} bitti, sonuç gönderene iletilecek.",
+            "Message #{} is finished; the result will be delivered to the sender.",
             p.id
         ))
     }
@@ -123,15 +132,16 @@ impl Santral {
 impl ServerHandler for Santral {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "Claude oturumları arasında proje bazlı mesajlaşma. Mesaj yalnız kullanıcı istediğinde gönderilir. \
-             Gelen mesajla ilgilenmeden önce al çağrılır; \"alınmış\" dönerse işe başlanmaz. İş bitince bitir çağrılır.",
+            "Messaging between Claude sessions, addressed by project. Send a message only when the user asks. \
+             Call claim before working on an incoming message; if it is already claimed, do not start. Call finish when the job is done.",
         )
     }
 }
 
 pub fn calistir() -> Result<(), String> {
-    let kimlik = std::env::var("CLAUDE_CODE_SESSION_ID")
-        .map_err(|_| "CLAUDE_CODE_SESSION_ID yok; MCP'yi Claude Code başlatmalı.")?;
+    let kimlik = std::env::var("CLAUDE_CODE_SESSION_ID").map_err(
+        |_| "CLAUDE_CODE_SESSION_ID is missing; Claude Code must start this MCP server.",
+    )?;
     let klasor = match std::env::var("CLAUDE_PROJECT_DIR") {
         Ok(k) => k,
         Err(_) => std::env::current_dir()

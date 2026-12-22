@@ -16,7 +16,7 @@ use tokio::time::{Instant, timeout_at};
 
 pub const VARSAYILAN_PORT: u16 = 4717;
 const BEKLEME_SURESI: Duration = Duration::from_secs(25);
-const ARAYUZ_PROJESI: &str = "test arayüzü";
+const ARAYUZ_PROJESI: &str = "test page";
 
 struct Ic {
     depo: Depo,
@@ -43,7 +43,7 @@ impl From<rusqlite::Error> for Hata {
     fn from(e: rusqlite::Error) -> Self {
         Self::yeni(
             StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Veritabanı hatası: {e}"),
+            format!("Database error: {e}"),
         )
     }
 }
@@ -60,17 +60,17 @@ pub fn calistir() -> Result<(), String> {
     let port = match std::env::var("SANTRAL_PORT") {
         Ok(p) => p
             .parse()
-            .map_err(|_| format!("SANTRAL_PORT geçersiz: {p}"))?,
+            .map_err(|_| format!("Invalid SANTRAL_PORT: {p}"))?,
         Err(_) => VARSAYILAN_PORT,
     };
     let yol = std::env::var("SANTRAL_DB").unwrap_or_else(|_| "santral.db".into());
-    let depo = Depo::ac(&yol).map_err(|e| format!("{yol} açılamadı: {e}"))?;
+    let depo = Depo::ac(&yol).map_err(|e| format!("Could not open {yol}: {e}"))?;
     let calisma = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     calisma.block_on(async {
         let dinleyici = TcpListener::bind(("127.0.0.1", port))
             .await
-            .map_err(|e| format!("127.0.0.1:{port} dinlenemiyor: {e}"))?;
-        println!("Santral hazır: http://127.0.0.1:{port}  (veri: {yol})");
+            .map_err(|e| format!("Could not listen on 127.0.0.1:{port}: {e}"))?;
+        println!("Santral is ready: http://127.0.0.1:{port}  (data: {yol})");
         sun(dinleyici, depo).await.map_err(|e| e.to_string())
     })
 }
@@ -92,6 +92,15 @@ pub async fn sun(dinleyici: TcpListener, depo: Depo) -> std::io::Result<()> {
                 (
                     [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
                     include_str!("ui/tokens.css"),
+                )
+            }),
+        )
+        .route(
+            "/favicon.svg",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/svg+xml")],
+                    include_str!("ui/favicon.svg"),
                 )
             }),
         )
@@ -117,7 +126,7 @@ async fn yalniz_yerel(State(d): State<Ortak>, istek: Request, sonraki: Next) -> 
     } else {
         Hata::yeni(
             StatusCode::FORBIDDEN,
-            "Yalnız bu bilgisayardaki istemciler bağlanabilir.",
+            "Only clients on this computer can connect.",
         )
         .into_response()
     }
@@ -171,13 +180,13 @@ fn alan_duzelt(ad: &str, deger: &mut String, sinir: usize) -> Result<(), Hata> {
     if uzunluk == 0 {
         return Err(Hata::yeni(
             StatusCode::UNPROCESSABLE_ENTITY,
-            format!("{ad} boş olamaz."),
+            format!("{ad} cannot be empty."),
         ));
     }
     if uzunluk > sinir {
         return Err(Hata::yeni(
             StatusCode::UNPROCESSABLE_ENTITY,
-            format!("{ad} en çok {sinir} karakter olabilir, {uzunluk} karakter geldi."),
+            format!("{ad} can have at most {sinir} characters, got {uzunluk}."),
         ));
     }
     Ok(())
@@ -186,9 +195,9 @@ fn alan_duzelt(ad: &str, deger: &mut String, sinir: usize) -> Result<(), Hata> {
 async fn mesaj_gonder(State(d): State<Ortak>, Json(mut istek): Json<GonderIstegi>) -> Sonuc {
     let m = &mut istek.mesaj;
     m.hedef_proje = m.hedef_proje.trim().to_lowercase();
-    alan_duzelt("Başlık", &mut m.baslik, 200)?;
-    alan_duzelt("İstenen", &mut m.istenen, 4000)?;
-    alan_duzelt("Bitti ölçütü", &mut m.bitti_olcutu, 1000)?;
+    alan_duzelt("Title", &mut m.baslik, 200)?;
+    alan_duzelt("Request", &mut m.istenen, 4000)?;
+    alan_duzelt("Done when", &mut m.bitti_olcutu, 1000)?;
 
     let id = {
         let ic = d.ic.lock().unwrap();
@@ -203,7 +212,7 @@ async fn mesaj_gonder(State(d): State<Ortak>, Json(mut istek): Json<GonderIstegi
         if !bilinen.contains(&m.hedef_proje) {
             return Err(Hata(
                 StatusCode::NOT_FOUND,
-                json!({ "hata": format!("\"{}\" adlı proje bilinmiyor. Bilinen projeler: {}", m.hedef_proje, bilinen.join(", ")) }),
+                json!({ "hata": format!("Unknown project \"{}\". Known projects: {}", m.hedef_proje, bilinen.join(", ")) }),
             ));
         }
         let (proje, oturum) = match &gonderen {
@@ -237,18 +246,18 @@ async fn mesaj_al(State(d): State<Ortak>, Path(id): Path<i64>, Json(o): Json<Otu
         AlmaSonucu::Alindi(m) => Ok(Json(json!({ "sonuc": "alindi", "mesaj": m }))),
         AlmaSonucu::Alinmis(m) => Err(Hata(
             StatusCode::CONFLICT,
-            json!({ "sonuc": "alinmis", "alan_oturum": m.alan_oturum, "hata": format!("Mesaj #{id} alınmış: başka bir oturum ilgileniyor.") }),
+            json!({ "sonuc": "alinmis", "alan_oturum": m.alan_oturum, "hata": format!("Message #{id} is already claimed: another session is working on it.") }),
         )),
         AlmaSonucu::BaskaProjenin(m) => Err(Hata::yeni(
             StatusCode::FORBIDDEN,
             format!(
-                "Mesaj #{id} \"{}\" projesine ait; bu oturum \"{}\" projesinde.",
+                "Message #{id} belongs to project \"{}\"; this session is in project \"{}\".",
                 m.icerik.hedef_proje, o.proje
             ),
         )),
         AlmaSonucu::Yok => Err(Hata::yeni(
             StatusCode::NOT_FOUND,
-            format!("Mesaj #{id} bulunamadı."),
+            format!("Message #{id} was not found."),
         )),
     }
 }
@@ -265,7 +274,7 @@ async fn mesaj_bitir(
     Path(id): Path<i64>,
     Json(mut istek): Json<BitirmeIstegi>,
 ) -> Sonuc {
-    alan_duzelt("Sonuç", &mut istek.sonuc, 4000)?;
+    alan_duzelt("Result", &mut istek.sonuc, 4000)?;
     let bitirme = {
         let ic = d.ic.lock().unwrap();
         let o = ic.depo.surecteki_guncel_oturum(istek.oturum)?;
@@ -279,15 +288,17 @@ async fn mesaj_bitir(
         }
         BitirmeSonucu::ZatenBitmis => Err(Hata::yeni(
             StatusCode::CONFLICT,
-            format!("Mesaj #{id} zaten bitmiş."),
+            format!("Message #{id} is already finished."),
         )),
         BitirmeSonucu::SendeDegil => Err(Hata::yeni(
             StatusCode::CONFLICT,
-            format!("Mesaj #{id} bu oturumda değil; işi yalnız alan oturum bitirebilir."),
+            format!(
+                "Message #{id} is not claimed by this session; only the session that claimed it can finish it."
+            ),
         )),
         BitirmeSonucu::Yok => Err(Hata::yeni(
             StatusCode::NOT_FOUND,
-            format!("Mesaj #{id} bulunamadı."),
+            format!("Message #{id} was not found."),
         )),
     }
 }
@@ -296,7 +307,7 @@ async fn kilidi_birak(State(d): State<Ortak>, Path(id): Path<i64>) -> Sonuc {
     if !d.ic.lock().unwrap().depo.kilidi_birak(id)? {
         return Err(Hata::yeni(
             StatusCode::CONFLICT,
-            format!("Mesaj #{id} kilitli değil ya da bitmiş."),
+            format!("Message #{id} is not locked or is already finished."),
         ));
     }
     d.degisim.send_replace(());
