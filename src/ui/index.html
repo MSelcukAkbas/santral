@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Santral</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/tokens.css">
+<script>if (matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.dataset.tema = "koyu";</script>
+<style>
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--zemin); color: var(--metin); font: var(--w-normal) var(--fs-kucuk)/1.5 var(--font); padding: var(--s-6) var(--kenar) var(--s-8); }
+main, header { max-width: var(--genislik); margin-inline: auto; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--s-4); margin-bottom: var(--s-6); }
+h1, h2, h3 { color: var(--baslik); letter-spacing: var(--ls-baslik); line-height: 1.15; overflow-wrap: anywhere; }
+h1 { font-size: 2rem; }
+h1 em { font-style: normal; font-weight: var(--w-ince); }
+h1 b { color: var(--isaret); }
+h2 { font-size: 1.5rem; margin-bottom: var(--s-4); }
+h3 { font-size: var(--fs-giris); }
+.kucuk { font-size: var(--fs-etiket); color: var(--soluk); overflow-wrap: anywhere; }
+main { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); gap: var(--s-7); align-items: start; }
+.yan { display: grid; gap: var(--s-7); }
+form { background: var(--zemin-2); border-radius: var(--r-yuzey); padding: var(--s-5); display: grid; gap: var(--s-4); }
+label { display: grid; gap: var(--s-1); font-size: var(--fs-etiket); font-weight: var(--w-orta); }
+input, select, textarea { width: 100%; font: inherit; font-size: var(--fs-kucuk); font-weight: var(--w-normal); color: var(--metin); background: var(--yuzey); border: 1px solid var(--cizgi); border-radius: var(--s-3); padding: var(--s-3); }
+textarea { resize: vertical; }
+button { font: var(--w-kalin) var(--fs-kucuk) var(--font); color: var(--c-beyaz); background: var(--c-vurgu); border: 0; border-radius: var(--r-hap); padding: var(--s-3) var(--s-5); cursor: pointer; justify-self: start; }
+button.ikincil { color: var(--baslik); background: transparent; border: 1px solid var(--cizgi-guclu); font-size: var(--fs-etiket); padding: var(--s-1) var(--s-4); margin-top: var(--s-3); }
+.dustu { color: var(--isaret); font-weight: var(--w-kalin); }
+.kilit.bitti { border-color: var(--cizgi); color: var(--soluk); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+:focus-visible { outline: 2px solid var(--baslik); outline-offset: 2px; }
+#sonuc:empty { display: none; }
+ul { list-style: none; padding: 0; }
+#oturumlar li, #mesajlar li { border-top: 1px solid var(--cizgi); padding-block: var(--s-4); }
+#oturumlar li { display: flex; justify-content: space-between; gap: var(--s-4); padding-block: var(--s-3); }
+#oturumlar li > :last-child { white-space: nowrap; }
+.ust { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s-4); margin-bottom: var(--s-1); }
+.kilit { flex: none; font-size: var(--fs-etiket); font-weight: var(--w-kalin); border-radius: var(--r-hap); padding: var(--s-1) var(--s-3); border: 1px solid var(--cizgi-guclu); }
+.kilit.alindi { background: var(--baslik); color: var(--zemin); }
+dl { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: var(--s-1) var(--s-4); margin-top: var(--s-3); }
+dt { font-size: var(--fs-etiket); color: var(--soluk); line-height: 1.8; }
+dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 820px) { main { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>San<em>tral</em><b>.</b></h1>
+  <p class="kucuk" id="baglanti" role="status">Bağlanıyor…</p>
+</header>
+<main>
+  <div class="yan">
+    <section>
+      <h2>Test mesajı gönder</h2>
+      <form id="form">
+        <label>Hedef proje<select name="hedef_proje" required></select></label>
+        <label>Başlık<input name="baslik" required maxlength="200" autocomplete="off"></label>
+        <label>İstenen<textarea name="istenen" required maxlength="4000" rows="4"></textarea></label>
+        <label>Bitti ölçütü<textarea name="bitti_olcutu" required maxlength="1000" rows="2"></textarea></label>
+        <button disabled>Gönder</button>
+        <p class="kucuk" id="sonuc" role="status"></p>
+      </form>
+    </section>
+    <section>
+      <h2>Oturumlar</h2>
+      <ul id="oturumlar"></ul>
+    </section>
+  </div>
+  <section>
+    <h2>Mesajlar</h2>
+    <ul id="mesajlar"></ul>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const form = $("form");
+const hedef = form.elements.hedef_proje;
+const DURUM_ADI = { acik: "açık", dustu: "düştü", kapandi: "kapandı" };
+let sonVeri = "";
+
+function oge(ad, metin, sinif) {
+  const e = document.createElement(ad);
+  if (metin !== undefined) e.textContent = metin;
+  if (sinif) e.className = sinif;
+  return e;
+}
+const kisa = (kimlik) => kimlik.slice(0, 8);
+const saat = (ms) => new Date(ms).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+function oturumOgesi(o) {
+  const li = oge("li"), sol = oge("div");
+  sol.append(oge("div", o.proje), oge("div", `${kisa(o.oturum)} · ${o.klasor}`, "kucuk"));
+  li.append(sol, oge("span", o.durum === "dustu" ? `düştü · son iz ${saat(o.son_gorulme)}` : DURUM_ADI[o.durum], `kucuk ${o.durum}`));
+  return li;
+}
+
+function birakDugmesi(m, alanDurumu) {
+  const dugme = oge("button", "Kilidi bırak", "ikincil");
+  dugme.type = "button";
+  dugme.addEventListener("click", async () => {
+    if (alanDurumu === "acik" && !confirm("İşi alan oturum hâlâ açık. Kilidi bırakırsan aynı işi iki oturum yapabilir. Bırakılsın mı?")) return;
+    dugme.disabled = true;
+    try {
+      const yanit = await fetch(`/api/mesaj/${m.id}/birak`, { method: "POST" });
+      if (!yanit.ok) $("baglanti").textContent = (await yanit.json()).hata;
+    } finally {
+      yenile();
+    }
+  });
+  return dugme;
+}
+
+function mesajOgesi(m, durumlar) {
+  const li = oge("li"), ust = oge("div", undefined, "ust"), dl = oge("dl");
+  ust.append(oge("h3", m.baslik), oge("span", ...(m.bitis_zamani ? ["Bitti", "kilit bitti"] : m.alan_oturum ? ["Alındı", "kilit alindi"] : ["Bekliyor", "kilit"])));
+  li.append(ust, oge("p", `#${m.id} · ${m.gonderen_proje} → ${m.hedef_proje} · ${saat(m.olusturma)}`, "kucuk"));
+  const satir = (ad, deger) => dl.append(oge("dt", ad), oge("dd", deger));
+  satir("İstenen", m.istenen);
+  satir("Bitti ölçütü", m.bitti_olcutu);
+  const alanDurumu = durumlar[m.alan_oturum] ?? "kapandi";
+  satir("İşi alan", m.alan_oturum ? `${kisa(m.alan_oturum)} (${DURUM_ADI[alanDurumu]}) · ${saat(m.alma_zamani)}` : "Henüz kimse almadı");
+  if (m.bitis_zamani) satir("Sonuç", `${m.sonuc}\n${saat(m.bitis_zamani)}`);
+  li.append(dl);
+  if (m.alan_oturum && !m.bitis_zamani) li.append(birakDugmesi(m, alanDurumu));
+  return li;
+}
+
+function doldur(id, ogeler, bosMetin) {
+  $(id).replaceChildren(...(ogeler.length ? ogeler : [oge("li", bosMetin, "kucuk")]));
+}
+
+function hedefleriYaz(projeler) {
+  const secili = hedef.value;
+  if (projeler.join("\n") === [...hedef.options].map((o) => o.value).join("\n") && projeler.length) return;
+  hedef.replaceChildren(...(projeler.length ? projeler.map((p) => new Option(p, p)) : [new Option("Önce plugin'li bir oturum aç", "")]));
+  if (projeler.includes(secili)) hedef.value = secili;
+  form.querySelector("button").disabled = !projeler.length;
+}
+
+async function yenile() {
+  try {
+    const yanit = await fetch("/api/durum");
+    if (!yanit.ok) throw new Error(yanit.status);
+    const veri = await yanit.json();
+    $("baglanti").textContent = "Sunucu çalışıyor · her saniye yenilenir";
+    hedefleriYaz(veri.projeler);
+    doldur("oturumlar", veri.oturumlar.map(oturumOgesi), "Henüz bağlanan oturum yok.");
+    const durumlar = Object.fromEntries(veri.oturumlar.map((o) => [o.oturum, o.durum]));
+    const mesajlar = JSON.stringify([veri.mesajlar, durumlar]);
+    if (mesajlar !== sonVeri) doldur("mesajlar", veri.mesajlar.map((m) => mesajOgesi(m, durumlar)), "Henüz mesaj yok.");
+    sonVeri = mesajlar;
+  } catch {
+    $("baglanti").textContent = "Sunucuya ulaşılamıyor, yeniden deneniyor…";
+  }
+}
+
+form.addEventListener("submit", async (olay) => {
+  olay.preventDefault();
+  try {
+    const yanit = await fetch("/api/mesaj", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.fromEntries(new FormData(form))),
+    });
+    const govde = await yanit.json();
+    $("sonuc").textContent = yanit.ok ? `Mesaj #${govde.id} gönderildi.` : govde.hata;
+    if (yanit.ok) for (const ad of ["baslik", "istenen", "bitti_olcutu"]) form.elements[ad].value = "";
+  } catch {
+    $("sonuc").textContent = "Gönderilemedi: sunucuya ulaşılamıyor.";
+  }
+  yenile();
+});
+
+(async function dongu() {
+  await yenile();
+  setTimeout(dongu, 1000);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "santral": { "command": "${CLAUDE_PLUGIN_ROOT}/bin/santral.exe", "args": ["mcp"] }
+  }
+}

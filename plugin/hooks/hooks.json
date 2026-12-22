@@ -1,0 +1,21 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/santral.exe", "args": ["hook"], "timeout": 5 },
+          { "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/santral.exe", "args": ["bekle"], "asyncRewake": true, "timeout": 604800 }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/santral.exe", "args": ["hook"], "timeout": 5 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/santral.exe", "args": ["bekle"], "asyncRewake": true, "timeout": 604800 }] }
+    ],
+    "SessionEnd": [
+      { "hooks": [{ "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/santral.exe", "args": ["hook"], "timeout": 5 }] }
+    ]
+  }
+}

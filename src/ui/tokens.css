@@ -1,0 +1,94 @@
+/* Tasarım dili · değişkenler
+   Renk, yazı, boşluk, köşe ve hareket değerlerinin tek kaynağı. Bileşenler (dil.css) yalnızca bu değişkenleri kullanır.
+   Açık ve koyu tema aynı değişken adlarını paylaşır; .koyu ve .vurgu bölümleri değişkenleri yerel olarak ezer. */
+
+:root {
+  /* Sabit marka renkleri */
+  --c-vurgu: #E30613;          /* tek canlı renk: kırmızı */
+  --c-siyah: #111214;
+  --c-beyaz: #FFFFFF;
+  --c-krem: #F4F3F0;
+
+  /* Anlamsal renkler · açık tema */
+  --zemin: #FFFFFF;            /* sayfa */
+  --zemin-2: #F4F3F0;          /* gri ada, hover dolgusu */
+  --yuzey: #FFFFFF;            /* kart */
+  --baslik: #111214;           /* başlık ve vurgulu yazı */
+  --metin: #111214;            /* gövde metni */
+  --soluk: #6B6B6B;            /* ikincil yazı, açıklama */
+  --cizgi: #E5E3DD;            /* ince ayraç */
+  --cizgi-guclu: #111214;      /* ikincil düğme kenarı, liste üst çizgisi */
+  --isaret: #E30613;           /* motif, nokta, numara */
+  --no-yazi: #E30613;          /* kart numarası hapı */
+  color-scheme: light;
+
+  /* Yazı: DIN benzeri grotesk. Kurulu değilse Helvetica / Arial'a düşer (görünüm bu yedekle tasarlandı). */
+  --font: "DIN Next LT Pro", "DIN Next", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --w-ince: 300; --w-normal: 400; --w-orta: 500; --w-kalin: 700;
+  --fs-dev: clamp(2.75rem, 10.4vw, 9.5rem);          /* dev söz: "Türkçe düşün." ölçeği */
+  --fs-h1: clamp(3rem, 1.9rem + 3.6vw, 5.25rem);     /* açılış başlığı 48–84 */
+  --fs-h2: clamp(2rem, 1.2rem + 2.9vw, 4rem);        /* bölüm başlığı 32–64 */
+  --fs-giris: 1.25rem;                               /* giriş paragrafı, kart başlığı 20 */
+  --fs-metin: 1.0625rem;                             /* gövde 17 */
+  --fs-kucuk: 1rem;
+  --fs-etiket: .8125rem;                             /* etiket, numara, açıklama 13 */
+  --ls-etiket: .08em;
+  --ls-baslik: -.015em;
+  --ls-dev: -.02em;
+
+  /* Boşluk ölçeği */
+  --s-1: .25rem; --s-2: .5rem; --s-3: .75rem; --s-4: 1rem; --s-5: 1.5rem; --s-6: 2rem; --s-7: 3rem; --s-8: 4rem; --s-9: 6rem;
+  --genislik: 76rem;                                 /* içerik sütunu 1216 */
+  --kenar: clamp(1.25rem, 4vw, 3rem);                /* yan boşluk */
+  --bolum: clamp(4.5rem, 8vw, 7.5rem);               /* bölüm dikey boşluğu */
+  --ada-pay: 12px;                                   /* adanın ekran kenarından payı */
+
+  /* Köşe dili: denetimler hap, yüzeyler büyük köşe, adalar daha büyük */
+  --r-hap: 999px;
+  --r-yuzey: 1.5rem;
+  --r-ada: clamp(1.5rem, 3vw, 2.5rem);
+
+  /* Hareket: tek eğri, kısa süre, sıçrama yok, en çok 8–12 px kayma */
+  --egri: cubic-bezier(.2, .7, .2, 1);
+  --t-hizli: 160ms;      /* küçük öğe */
+  --t-gecis: 180ms;      /* renk, zemin, kenar */
+  --t-dolgu: 240ms;      /* düğme / liste soldan dolma, ok kayması */
+  --t-belir: 300ms;      /* kaydırınca beliren blok */
+  --t-cizgi: 600ms;      /* soldan çizilen ayraç */
+  --kayma: 12px;
+  --t-katlan: 280ms;     /* mobil menünün banttan açılması */
+
+  /* Atmosfer ışıkları: yalnız bulanık arka plan ışığında (.isik). Yazıda, düğmede, çizgide kullanılmaz. */
+  --isik-1: rgb(227 6 19 / .55);     /* kırmızı */
+  --isik-2: rgb(167 71 23 / .75);    /* sıcak kehribar */
+  --isik-3: rgb(29 75 170 / .7);     /* soğuk lacivert: kırmızıya karşıt, seyrek */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-hizli: 0ms; --t-gecis: 0ms; --t-dolgu: 0ms; --t-belir: 0ms; --t-cizgi: 0ms; --t-katlan: 0ms; }
+}
+
+/* Koyu tema: aynı adlar, farklı değerler */
+:root[data-tema="koyu"] {
+  --zemin: #0C0D0F; --zemin-2: #131417; --yuzey: #17181B;
+  --baslik: #F4F3F0; --metin: #E5E3DD; --soluk: #A19F99;
+  --cizgi: #2B2C30; --cizgi-guclu: #F4F3F0; --no-yazi: #F4F3F0;
+  color-scheme: dark;
+}
+
+/* Her iki temada koyu kalan bölüm (açılış, koyu ada, kapanış) */
+.koyu {
+  --zemin: #111214; --zemin-2: #17181B; --yuzey: #17181B;
+  --baslik: #FFFFFF; --metin: #E5E3DD; --soluk: #A19F99;
+  --cizgi: #3A3B40; --cizgi-guclu: #FFFFFF; --no-yazi: #FFFFFF;
+  color: var(--metin);
+}
+:root[data-tema="koyu"] .koyu { --zemin: #17181B; --zemin-2: #131417; }
+
+/* Kırmızı yüzey (tek vurgu kartı / bant) */
+.vurgu {
+  --zemin: #E30613; --yuzey: #E30613;
+  --baslik: #FFFFFF; --metin: #FFFFFF; --soluk: #FFFFFF;
+  --cizgi: #FFFFFF; --cizgi-guclu: #FFFFFF; --isaret: #FFFFFF; --no-yazi: #FFFFFF;
+  color: var(--metin);
+}
