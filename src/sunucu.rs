@@ -4,6 +4,7 @@ use crate::gorev::Gorev;
 use crate::hesap::{CagiranHesap, Defter, ayni_mi, kota_notu};
 use crate::isci::{self, Isciler};
 use crate::{metin, rastgele};
+use axum::body::{Body, to_bytes};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -22,6 +23,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 
 const BEKLEME_SURESI: Duration = Duration::from_secs(25);
+const EN_BUYUK_GOVDE: usize = 2 * 1024 * 1024;
 const KAPANMA_SURESI: Duration = Duration::from_secs(10);
 const ARAYUZ_PROJESI: &str = "test page";
 pub const ANAHTAR_BASLIGI: &str = "x-santral-key";
@@ -129,7 +131,7 @@ pub async fn sun(
             bekleyenler: HashMap::new(),
         }),
         degisim: watch::Sender::new(()),
-        defter: Defter::default(),
+        defter: Defter::ac(&ev),
         isciler: Isciler::default(),
         ev,
         anahtar,
@@ -196,7 +198,15 @@ async fn kapan(State(d): State<Ortak>, dur: watch::Sender<bool>) -> Sonuc {
     Ok(Json(json!({})))
 }
 
+/// NEDEN: gövdesi okunmadan yanıtlanan bağlantıyı Windows koparabiliyor; istemci yanıt yerine bağlantı hatası görür.
+async fn govdeyi_oku(istek: Request) -> Request {
+    let (bas, govde) = istek.into_parts();
+    let govde = to_bytes(govde, EN_BUYUK_GOVDE).await.unwrap_or_default();
+    Request::from_parts(bas, Body::from(govde))
+}
+
 async fn yalniz_yerel(State(d): State<Ortak>, istek: Request, sonraki: Next) -> Response {
+    let istek = govdeyi_oku(istek).await;
     if !yerel_mi(istek.headers(), d.port) {
         return Hata::yeni(
             StatusCode::FORBIDDEN,

@@ -1,6 +1,6 @@
 use crate::depo::{Mesaj, Oturum, YeniMesaj};
 use crate::gorev::Gorev;
-use crate::istemci::{arac_gonder, arac_oku, nabiz_gonder, oturum_kur};
+use crate::istemci::{arac_gonder, arac_oku, nabiz_gonder, oturum_kur, sunucuyu_hazirla};
 use crate::{hesap, metin};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{ServerCapabilities, ServerConfig};
@@ -238,6 +238,7 @@ pub fn calistir() -> Result<(), String> {
     };
     let nabiz_kimligi = santral.oturum.clone();
     std::thread::spawn(move || {
+        let _ = sunucuyu_hazirla();
         loop {
             nabiz_gonder(&nabiz_kimligi);
             std::thread::sleep(NABIZ_ARALIGI);

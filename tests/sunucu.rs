@@ -3,6 +3,8 @@ mod ortak;
 use ortak::{ANAHTAR, Klasor, kimlik};
 use santral::sunucu::ANAHTAR_BASLIGI;
 use serde_json::{Value, json};
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::ops::Deref;
 use std::sync::{Arc, Barrier};
 use std::thread;
@@ -346,4 +348,30 @@ fn liste_projeleri_ve_yalniz_bu_projenin_acik_mesajlarini_verir() {
         .map(|m| m["id"].clone())
         .collect();
     assert_eq!(idler, [json!(bekleyen)]);
+}
+
+#[test]
+fn govdesi_gec_gelen_istek_baglanti_kopmadan_yanitlanir() {
+    let s = baslat();
+    let adres = s.kok.trim_start_matches("http://").to_string();
+    for (yol, beklenen) in [("/api/gorev/yok/iptal", "409"), ("/api/yok", "404")] {
+        let mut b = TcpStream::connect(&adres).unwrap();
+        let bas = format!(
+            "POST {yol} HTTP/1.1\r\nHost: {adres}\r\n{ANAHTAR_BASLIGI}: {ANAHTAR}\r\nContent-Length: 2\r\n\r\n"
+        );
+        b.write_all(bas.as_bytes()).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        b.write_all(b"{}").unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let ikinci =
+            format!("GET /api/surum HTTP/1.1\r\nHost: {adres}\r\nConnection: close\r\n\r\n");
+        b.write_all(ikinci.as_bytes()).unwrap();
+        let mut yanit = String::new();
+        b.read_to_string(&mut yanit).unwrap();
+        assert!(
+            yanit.starts_with(&format!("HTTP/1.1 {beklenen}")),
+            "{yanit}"
+        );
+        assert!(yanit.contains("surum"), "{yanit}");
+    }
 }

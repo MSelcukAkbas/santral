@@ -12,6 +12,8 @@ use std::time::Duration;
 const TAZE_MS: i64 = 90_000;
 const NABIZDA_TAZE_MS: i64 = 3 * DAKIKA;
 const HATADAN_SONRA_MS: i64 = 60_000;
+const COK_SIK_SORGU_MS: i64 = 5 * DAKIKA;
+const KOTA_DOSYASI: &str = "usage.json";
 const ISITMA_ARASI_MS: i64 = 10 * DAKIKA;
 const ESKI_KOTA_OMRU_MS: i64 = 60 * DAKIKA;
 const BILINMEYEN_ENGEL_MS: i64 = 15 * DAKIKA;
@@ -99,7 +101,8 @@ pub enum Doluluk {
 #[derive(Clone, Default)]
 struct Kayit {
     kota: Option<(Kota, i64)>,
-    son_hata: Option<(i64, String)>,
+    son_hata: Option<String>,
+    sorgu_yasagi: i64,
     son_isitma: i64,
     engel_bitisi: i64,
     bilinmeyen_engel: u32,
@@ -120,8 +123,8 @@ impl Kayit {
             }
             _ => Doluluk::Bilinmiyor(
                 self.son_hata
-                    .as_ref()
-                    .map_or_else(|| "not read yet".into(), |(_, h)| h.clone()),
+                    .clone()
+                    .unwrap_or_else(|| "not read yet".into()),
             ),
         }
     }
@@ -130,10 +133,7 @@ impl Kayit {
         self.giris_gerek_bitisi > simdi
             || self.engel_bitisi > simdi
             || self.kota.is_some_and(|(_, o)| simdi - o < taze_ms)
-            || self
-                .son_hata
-                .as_ref()
-                .is_some_and(|(z, _)| simdi - z < HATADAN_SONRA_MS)
+            || self.sorgu_yasagi > simdi
     }
 }
 
@@ -154,6 +154,7 @@ fn sifirlanani_bosalt(k: Kota, simdi: i64) -> Kota {
 enum Sorgu {
     Tamam(Kota),
     AnahtarGecersiz,
+    CokSik,
     Hata(String),
 }
 
@@ -185,7 +186,7 @@ fn sorgula(adres: &str, anahtar: &str) -> Sorgu {
             Err(e) => Sorgu::Hata(format!("usage answer could not be read: {e}")),
         },
         401 | 403 => Sorgu::AnahtarGecersiz,
-        429 => Sorgu::Hata("usage was asked too often".into()),
+        429 => Sorgu::CokSik,
         kod => Sorgu::Hata(format!("usage answered HTTP {kod}")),
     }
 }
@@ -201,9 +202,46 @@ fn pencere_oku(v: &Value) -> Option<Pencere> {
 pub struct Defter {
     kayitlar: Mutex<HashMap<String, Kayit>>,
     tazeleme: Mutex<()>,
+    dosya: Option<PathBuf>,
 }
 
 impl Defter {
+    /// Starts with the last readings on disk, so a restarted server knows the usage at once.
+    pub fn ac(ev: &Path) -> Self {
+        let dosya = ev.join(KOTA_DOSYASI);
+        let okunan: HashMap<String, (Kota, i64)> = std::fs::read(&dosya)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let kayitlar = okunan
+            .into_iter()
+            .map(|(ad, kota)| {
+                let kayit = Kayit {
+                    kota: Some(kota),
+                    ..Kayit::default()
+                };
+                (ad, kayit)
+            })
+            .collect();
+        Self {
+            kayitlar: Mutex::new(kayitlar),
+            tazeleme: Mutex::default(),
+            dosya: Some(dosya),
+        }
+    }
+
+    fn diske_yaz(&self) {
+        let Some(dosya) = &self.dosya else {
+            return;
+        };
+        let kayitlar = self.kayitlar.lock().unwrap();
+        let kotalar: HashMap<&String, (Kota, i64)> = kayitlar
+            .iter()
+            .filter_map(|(ad, k)| Some((ad, k.kota?)))
+            .collect();
+        let _ = std::fs::write(dosya, serde_json::json!(kotalar).to_string());
+    }
+
     fn degistir<T>(&self, ad: &str, f: impl FnOnce(&mut Kayit) -> T) -> T {
         f(self
             .kayitlar
@@ -220,6 +258,7 @@ impl Defter {
             k.bilinmeyen_engel = 0;
             k.giris_gerek_bitisi = 0;
         });
+        self.diske_yaz();
     }
 
     pub fn kota_bitti(&self, ad: &str, sifirlama: Option<i64>) {
@@ -236,8 +275,11 @@ impl Defter {
         self.degistir(ad, |k| k.giris_gerek_bitisi = simdi() + ISITMA_ARASI_MS);
     }
 
-    fn hata_yaz(&self, ad: &str, hata: String) {
-        self.degistir(ad, |k| k.son_hata = Some((simdi(), hata)));
+    fn hata_yaz(&self, ad: &str, hata: String, bekleme_ms: i64) {
+        self.degistir(ad, |k| {
+            k.son_hata = Some(hata);
+            k.sorgu_yasagi = simdi() + bekleme_ms;
+        });
     }
 
     fn yas(&self, ad: &str) -> i64 {
@@ -293,10 +335,17 @@ impl Defter {
             Sorgu::AnahtarGecersiz if !yenile => {}
             Sorgu::AnahtarGecersiz => {
                 if !self.anahtari_yenile(ayar, h, calisma) {
-                    self.hata_yaz(&h.ad, "the sign-in key was refused".into());
+                    self.hata_yaz(
+                        &h.ad,
+                        "the sign-in key was refused".into(),
+                        HATADAN_SONRA_MS,
+                    );
                 }
             }
-            Sorgu::Hata(e) => self.hata_yaz(&h.ad, e),
+            Sorgu::CokSik => {
+                self.hata_yaz(&h.ad, "usage was asked too often".into(), COK_SIK_SORGU_MS)
+            }
+            Sorgu::Hata(e) => self.hata_yaz(&h.ad, e, HATADAN_SONRA_MS),
         }
     }
 
@@ -674,6 +723,17 @@ mod testler {
         assert!(not.contains("runs on account a: 5-hour 43%"), "{not}");
         assert!(not.contains("Worker accounts: b: usage unknown"), "{not}");
         assert!(kota_notu(&Ayar::default(), &defter, &c).is_none());
+    }
+
+    #[test]
+    fn kota_diskten_geri_gelir_cok_sik_sorguda_eski_deger_kalir() {
+        let k = GeciciKlasor::yeni();
+        Defter::ac(k.yol()).kota_bildir("a", kota(43.0, 7.0));
+        let d = Defter::ac(k.yol());
+        d.hata_yaz("a", "x".into(), COK_SIK_SORGU_MS);
+        assert!(matches!(d.hazir("a"), Doluluk::Bilinen(q) if q.bes_saat.yuzde == 43.0));
+        assert!(d.degistir("a", |r| r.sorgu_gereksiz(simdi() + 2 * DAKIKA, 0)));
+        assert!(!d.degistir("a", |r| r.sorgu_gereksiz(simdi() + 6 * DAKIKA, 0)));
     }
 
     #[test]

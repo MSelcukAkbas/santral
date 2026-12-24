@@ -10,7 +10,8 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-const HOOK_SURESI: Duration = Duration::from_millis(800);
+const HOOK_SURESI: Duration = Duration::from_millis(2500);
+const BAGLANMA_SURESI: Duration = Duration::from_millis(500);
 const ARAC_SURESI: Duration = Duration::from_secs(5);
 const BEKLEME_SURESI: Duration = Duration::from_secs(40);
 const YENIDEN_DENEME: Duration = Duration::from_secs(5);
@@ -72,6 +73,7 @@ fn gonder(yol: &str, govde: &impl Serialize, sure: Duration) -> Result<Yanit, St
     coz(ureq::post(adres(yol))
         .header(ANAHTAR_BASLIGI, anahtar())
         .config()
+        .timeout_connect(Some(BAGLANMA_SURESI))
         .timeout_global(Some(sure))
         .http_status_as_error(false)
         .build()
@@ -83,6 +85,7 @@ fn oku(yol: &str, sorgu: &[(&str, &str)], sure: Duration) -> Result<Yanit, Strin
         .header(ANAHTAR_BASLIGI, anahtar())
         .query_pairs(sorgu.iter().copied())
         .config()
+        .timeout_connect(Some(BAGLANMA_SURESI))
         .timeout_global(Some(sure))
         .http_status_as_error(false)
         .build()
@@ -112,6 +115,7 @@ enum Sunucu {
 fn sunucu_sor() -> Sunucu {
     let yanit = ureq::get(adres("/api/surum"))
         .config()
+        .timeout_connect(Some(BAGLANMA_SURESI))
         .timeout_global(Some(HOOK_SURESI))
         .http_status_as_error(false)
         .build()

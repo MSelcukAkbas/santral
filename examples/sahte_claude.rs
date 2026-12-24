@@ -54,12 +54,8 @@ fn main() {
         .append(true)
         .open(hesap.join("calls.jsonl"))
         .unwrap();
-    writeln!(
-        kayit,
-        "{}",
-        json!({"args": arg, "message": mesaj, "leaked": sizan})
-    )
-    .unwrap();
+    let satir = json!({"args": arg, "message": mesaj, "leaked": sizan});
+    kayit.write_all(format!("{satir}\n").as_bytes()).unwrap();
 
     let oturum = deger("--resume").or(deger("--session-id"));
     let Some(oturum) = oturum else {
