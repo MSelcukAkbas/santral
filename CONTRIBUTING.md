@@ -15,6 +15,7 @@ claude plugin validate plugin
 
 - Add a test with every change in behavior. Server tests in `tests/` talk to a real server over HTTP.
 - Add database changes as a new step at the end of `SEMA_ADIMLARI` in `src/depo.rs`. Never edit an existing step.
+- Worker tests in `tests/isci.rs` use the stand-in program `examples/sahte_claude.rs`; `cargo test` builds it.
 - Identifiers are Turkish without special characters.
 
 Contributions are licensed under AGPL-3.0, like the rest of the project.

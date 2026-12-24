@@ -1,6 +1,20 @@
+pub mod ayar;
+pub mod cikti;
 pub mod depo;
+pub mod git;
+pub mod gorev;
+pub mod gorev_depo;
+pub mod hesap;
+pub mod isci;
 pub mod istemci;
+pub mod kabuk;
+pub mod koruma;
 pub mod mcp;
 pub mod metin;
 pub mod proje;
+pub mod rastgele;
 pub mod sunucu;
+pub mod surec;
+#[cfg(test)]
+mod test_araclari;
+pub mod zaman;

@@ -1,7 +1,7 @@
 {
   "name": "santral",
-  "version": "0.1.0",
-  "description": "Connects your Claude Code sessions: one asks, exactly one takes the job, the result comes back",
+  "version": "0.2.0",
+  "description": "Connects your Claude Code sessions and gives work to background workers on your other Claude accounts",
   "author": { "name": "Mustafa Selçuk Akbaş", "url": "https://github.com/MSelcukAkbas" },
   "repository": "https://github.com/MSelcukAkbas/santral",
   "license": "AGPL-3.0-only"
