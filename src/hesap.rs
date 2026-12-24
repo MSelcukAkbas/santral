@@ -12,7 +12,7 @@ use std::time::Duration;
 const TAZE_MS: i64 = 90_000;
 const NABIZDA_TAZE_MS: i64 = 3 * DAKIKA;
 const HATADAN_SONRA_MS: i64 = 60_000;
-const COK_SIK_SORGU_MS: i64 = 5 * DAKIKA;
+const COK_SIK_SORGU_MS: i64 = 2 * DAKIKA;
 const KOTA_DOSYASI: &str = "usage.json";
 const ISITMA_ARASI_MS: i64 = 10 * DAKIKA;
 const ESKI_KOTA_OMRU_MS: i64 = 60 * DAKIKA;
@@ -732,8 +732,8 @@ mod testler {
         let d = Defter::ac(k.yol());
         d.hata_yaz("a", "x".into(), COK_SIK_SORGU_MS);
         assert!(matches!(d.hazir("a"), Doluluk::Bilinen(q) if q.bes_saat.yuzde == 43.0));
-        assert!(d.degistir("a", |r| r.sorgu_gereksiz(simdi() + 2 * DAKIKA, 0)));
-        assert!(!d.degistir("a", |r| r.sorgu_gereksiz(simdi() + 6 * DAKIKA, 0)));
+        assert!(d.degistir("a", |r| r.sorgu_gereksiz(simdi() + DAKIKA, 0)));
+        assert!(!d.degistir("a", |r| r.sorgu_gereksiz(simdi() + 3 * DAKIKA, 0)));
     }
 
     #[test]
