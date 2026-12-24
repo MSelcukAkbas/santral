@@ -1,6 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, Result, Row, params};
 use serde::{Deserialize, Serialize};
-use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::zaman::simdi;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Oturum {
@@ -75,13 +76,39 @@ pub enum BitirmeSonucu {
     Yok,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Bildirim {
+    pub id: i64,
+    pub gorev: String,
+    pub oturum: String,
+    pub metin: String,
+}
+
+#[derive(Debug)]
+pub enum Teslim {
+    Sonuc(Mesaj),
+    Mesaj(Mesaj),
+    Bildirim(Bildirim),
+}
+
+impl Teslim {
+    pub fn onay_kodu(&self) -> String {
+        match self {
+            Self::Sonuc(m) => format!("result:{}", m.id),
+            Self::Mesaj(m) => format!("message:{}", m.id),
+            Self::Bildirim(b) => format!("notice:{}", b.id),
+        }
+    }
+}
+
 pub struct Depo {
-    baglanti: Connection,
+    pub(crate) baglanti: Connection,
 }
 
 const DUSME_SURESI_MS: i64 = 75_000;
+const ONAY_SURESI_MS: i64 = 30_000;
 
-const SEMA_ADIMLARI: [&str; 3] = [
+const SEMA_ADIMLARI: [&str; 4] = [
     "
 CREATE TABLE IF NOT EXISTS oturum (
     kimlik TEXT PRIMARY KEY,
@@ -116,6 +143,55 @@ ALTER TABLE mesaj ADD COLUMN sonuc TEXT;
 ALTER TABLE mesaj ADD COLUMN bitis_zamani INTEGER;
 ALTER TABLE mesaj ADD COLUMN sonuc_teslimi INTEGER;",
     "ALTER TABLE mesaj DROP COLUMN yanit_id;",
+    "
+ALTER TABLE mesaj ADD COLUMN sonuc_onayi INTEGER NOT NULL DEFAULT 0;
+UPDATE mesaj SET sonuc_onayi = 1 WHERE sonuc_teslimi IS NOT NULL;
+ALTER TABLE teslim ADD COLUMN onay INTEGER NOT NULL DEFAULT 0;
+UPDATE teslim SET onay = 1;
+CREATE TABLE gorev (
+    id TEXT PRIMARY KEY,
+    istek TEXT NOT NULL,
+    durum TEXT NOT NULL,
+    olay TEXT NOT NULL,
+    hesap TEXT,
+    oturum_hesabi TEXT,
+    claude_oturum TEXT,
+    worktree TEXT,
+    taban TEXT,
+    talimat TEXT,
+    deneme INTEGER NOT NULL DEFAULT 0,
+    devir INTEGER NOT NULL DEFAULT 0,
+    kesinti INTEGER NOT NULL DEFAULT 0,
+    sonraki_deneme INTEGER NOT NULL DEFAULT 0,
+    veren_oturum TEXT NOT NULL,
+    veren_proje TEXT NOT NULL,
+    veren_hesap TEXT NOT NULL,
+    gecmis TEXT NOT NULL,
+    olusturma INTEGER NOT NULL,
+    calisma_ms INTEGER NOT NULL DEFAULT 0,
+    bitis INTEGER,
+    maliyet REAL NOT NULL DEFAULT 0,
+    bekleme_bildirildi INTEGER NOT NULL DEFAULT 0,
+    sonuc TEXT
+);
+CREATE INDEX gorev_durum ON gorev(durum);
+CREATE TABLE gorev_olayi (
+    gorev TEXT NOT NULL REFERENCES gorev(id),
+    zaman INTEGER NOT NULL,
+    durum TEXT NOT NULL,
+    olay TEXT NOT NULL,
+    hesap TEXT
+);
+CREATE TABLE bildirim (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    gorev TEXT NOT NULL REFERENCES gorev(id),
+    oturum TEXT NOT NULL,
+    proje TEXT NOT NULL,
+    metin TEXT NOT NULL,
+    olusturma INTEGER NOT NULL,
+    verilme INTEGER,
+    onay INTEGER NOT NULL DEFAULT 0
+);",
 ];
 
 const MESAJ_SEC: &str = "SELECT id, hedef_proje, baslik, istenen, bitti_olcutu,
@@ -138,13 +214,6 @@ fn mesaj_oku(r: &Row) -> Result<Mesaj> {
         sonuc: r.get(10)?,
         bitis_zamani: r.get(11)?,
     })
-}
-
-fn simdi() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64
 }
 
 fn dusme_esigi() -> i64 {
@@ -260,19 +329,21 @@ impl Depo {
         Ok(self.baglanti.last_insert_rowid())
     }
 
-    pub fn siradakini_teslim_et(&mut self, o: &Oturum) -> Result<Option<Mesaj>> {
+    pub fn siradakini_teslim_et(&mut self, o: &Oturum) -> Result<Option<Teslim>> {
+        let onaysiz = simdi() - ONAY_SURESI_MS;
         let islem = self.baglanti.transaction()?;
         let biten = islem
             .query_row(
                 &format!(
-                    "{MESAJ_SEC} WHERE bitis_zamani IS NOT NULL AND sonuc_teslimi IS NULL AND (
+                    "{MESAJ_SEC} WHERE bitis_zamani IS NOT NULL
+                     AND (sonuc_teslimi IS NULL OR (sonuc_onayi = 0 AND sonuc_teslimi < ?4)) AND (
                          gonderen_oturum = ?2
                          OR (gonderen_oturum IS NOT NULL AND gonderen_proje = ?1 AND alan_oturum IS NOT ?2
                              AND NOT EXISTS (SELECT 1 FROM oturum g WHERE g.kimlik = gonderen_oturum
                                              AND g.acik = 1 AND g.son_gorulme > ?3)))
                      ORDER BY bitis_zamani LIMIT 1"
                 ),
-                params![o.proje, o.oturum, dusme_esigi()],
+                params![o.proje, o.oturum, dusme_esigi(), onaysiz],
                 mesaj_oku,
             )
             .optional()?;
@@ -282,27 +353,76 @@ impl Depo {
                 params![m.id, simdi()],
             )?;
             islem.commit()?;
-            return Ok(Some(m));
+            return Ok(Some(Teslim::Sonuc(m)));
+        }
+        let bildirim = islem
+            .query_row(
+                "SELECT id, gorev, oturum, metin FROM bildirim
+                 WHERE onay = 0 AND (verilme IS NULL OR verilme < ?4) AND (
+                     oturum = ?2
+                     OR (proje = ?1 AND NOT EXISTS (SELECT 1 FROM oturum g WHERE g.kimlik = bildirim.oturum
+                                                    AND g.acik = 1 AND g.son_gorulme > ?3)))
+                 ORDER BY id LIMIT 1",
+                params![o.proje, o.oturum, dusme_esigi(), onaysiz],
+                |r| {
+                    Ok(Bildirim {
+                        id: r.get(0)?,
+                        gorev: r.get(1)?,
+                        oturum: r.get(2)?,
+                        metin: r.get(3)?,
+                    })
+                },
+            )
+            .optional()?;
+        if let Some(b) = bildirim {
+            islem.execute(
+                "UPDATE bildirim SET verilme = ?2 WHERE id = ?1",
+                params![b.id, simdi()],
+            )?;
+            islem.commit()?;
+            return Ok(Some(Teslim::Bildirim(b)));
         }
         let mesaj = islem
             .query_row(
                 &format!(
                     "{MESAJ_SEC} WHERE hedef_proje = ?1 AND alan_oturum IS NULL AND gonderen_oturum IS NOT ?2
-                     AND NOT EXISTS (SELECT 1 FROM teslim t WHERE t.mesaj_id = mesaj.id AND t.oturum = ?2)
+                     AND NOT EXISTS (SELECT 1 FROM teslim t WHERE t.mesaj_id = mesaj.id AND t.oturum = ?2
+                                     AND (t.onay = 1 OR t.zaman >= ?3))
                      ORDER BY id LIMIT 1"
                 ),
-                params![o.proje, o.oturum],
+                params![o.proje, o.oturum, onaysiz],
                 mesaj_oku,
             )
             .optional()?;
         if let Some(m) = &mesaj {
             islem.execute(
-                "INSERT INTO teslim VALUES (?1, ?2, ?3)",
+                "INSERT INTO teslim (mesaj_id, oturum, zaman) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(mesaj_id, oturum) DO UPDATE SET zaman = ?3",
                 params![m.id, o.oturum, simdi()],
             )?;
         }
         islem.commit()?;
-        Ok(mesaj)
+        Ok(mesaj.map(Teslim::Mesaj))
+    }
+
+    pub fn teslimi_onayla(&self, oturum: &str, kod: &str) -> Result<bool> {
+        let Some((tur, Ok(id))) = kod.split_once(':').map(|(t, id)| (t, id.parse::<i64>())) else {
+            return Ok(false);
+        };
+        let degisen = match tur {
+            "result" => self
+                .baglanti
+                .execute("UPDATE mesaj SET sonuc_onayi = 1 WHERE id = ?1", [id])?,
+            "notice" => self
+                .baglanti
+                .execute("UPDATE bildirim SET onay = 1 WHERE id = ?1", [id])?,
+            "message" => self.baglanti.execute(
+                "UPDATE teslim SET onay = 1 WHERE mesaj_id = ?1 AND oturum = ?2",
+                params![id, oturum],
+            )?,
+            _ => 0,
+        };
+        Ok(degisen == 1)
     }
 
     pub fn al(&self, id: i64, o: &Oturum) -> Result<AlmaSonucu> {
@@ -427,14 +547,45 @@ mod testler {
         assert!(d.siradakini_teslim_et(&komsu).unwrap().is_none());
         sustur(&d, "soran");
         assert_eq!(
-            d.siradakini_teslim_et(&komsu)
-                .unwrap()
-                .unwrap()
-                .sonuc
-                .as_deref(),
+            match d.siradakini_teslim_et(&komsu).unwrap() {
+                Some(Teslim::Sonuc(m)) => m.sonuc,
+                diger => panic!("{diger:?}"),
+            }
+            .as_deref(),
             Some("42")
         );
         assert!(d.siradakini_teslim_et(&soran).unwrap().is_none());
+    }
+
+    #[test]
+    fn onaylanmayan_teslim_sure_dolunca_yinelenir_onaylanan_yinelenmez() {
+        let mut d = Depo::ac(":memory:").unwrap();
+        let o = oturum("a", "p");
+        d.oturum_kaydet(&o).unwrap();
+        let yeni = YeniMesaj {
+            hedef_proje: "p".into(),
+            baslik: "b".into(),
+            istenen: "i".into(),
+            bitti_olcutu: "o".into(),
+        };
+        d.mesaj_ekle(&yeni, "q", None).unwrap();
+        let ilk = d.siradakini_teslim_et(&o).unwrap().unwrap();
+        assert!(d.siradakini_teslim_et(&o).unwrap().is_none());
+        let eskit = |d: &Depo| {
+            d.baglanti
+                .execute(
+                    "UPDATE teslim SET zaman = zaman - ?1",
+                    [ONAY_SURESI_MS + 1000],
+                )
+                .unwrap()
+        };
+        eskit(&d);
+        let ikinci = d.siradakini_teslim_et(&o).unwrap().unwrap();
+        assert_eq!(ilk.onay_kodu(), ikinci.onay_kodu());
+        assert!(d.teslimi_onayla("a", &ikinci.onay_kodu()).unwrap());
+        eskit(&d);
+        assert!(d.siradakini_teslim_et(&o).unwrap().is_none());
+        assert!(!d.teslimi_onayla("a", "x").unwrap());
     }
 
     #[test]

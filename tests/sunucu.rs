@@ -1,54 +1,35 @@
-use santral::depo::Depo;
-use santral::sunucu;
+mod ortak;
+
+use ortak::{ANAHTAR, Klasor, kimlik};
+use santral::sunucu::ANAHTAR_BASLIGI;
 use serde_json::{Value, json};
+use std::ops::Deref;
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant};
 
 struct Sunucu {
-    kok: String,
+    ic: ortak::Sunucu,
+    _ev: Klasor,
+}
+
+impl Deref for Sunucu {
+    type Target = ortak::Sunucu;
+
+    fn deref(&self) -> &Self::Target {
+        &self.ic
+    }
 }
 
 fn baslat() -> Sunucu {
-    let (gonder, al) = std::sync::mpsc::channel();
-    thread::spawn(move || {
-        tokio::runtime::Runtime::new().unwrap().block_on(async {
-            let dinleyici = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            gonder.send(dinleyici.local_addr().unwrap()).unwrap();
-            sunucu::sun(dinleyici, Depo::ac(":memory:").unwrap())
-                .await
-                .unwrap();
-        })
-    });
+    let ev = Klasor::yeni();
     Sunucu {
-        kok: format!("http://{}", al.recv().unwrap()),
+        ic: ortak::Sunucu::baslat(ev.yol()),
+        _ev: ev,
     }
 }
 
 impl Sunucu {
-    fn post_basliklarla(
-        &self,
-        yol: &str,
-        govde: Value,
-        basliklar: &[(&str, &str)],
-    ) -> (u16, Value) {
-        let mut istek = ureq::post(format!("{}{yol}", self.kok));
-        for (ad, deger) in basliklar {
-            istek = istek.header(*ad, *deger);
-        }
-        let mut y = istek
-            .config()
-            .http_status_as_error(false)
-            .build()
-            .send_json(govde)
-            .unwrap();
-        (y.status().as_u16(), y.body_mut().read_json().unwrap())
-    }
-
-    fn post(&self, yol: &str, govde: Value) -> (u16, Value) {
-        self.post_basliklarla(yol, govde, &[])
-    }
-
     fn kaydet(&self, oturum: &str, proje: &str) {
         assert_eq!(self.post("/api/oturum", kimlik(oturum, proje)).0, 200);
     }
@@ -69,10 +50,6 @@ impl Sunucu {
         istek["ilk"] = json!(true);
         self.post("/api/bekle", istek).1
     }
-}
-
-fn kimlik(oturum: &str, proje: &str) -> Value {
-    json!({ "oturum": oturum, "proje": proje, "klasor": "x" })
 }
 
 fn sablon(hedef: &str, gonderen: Option<Value>) -> Value {
@@ -232,8 +209,12 @@ fn yabanci_web_sayfasi_ve_yabanci_host_reddedilir() {
     );
     let yerel = s.kok.clone();
     assert_eq!(
-        s.post_basliklarla("/api/oturum", istek(), &[("Origin", &yerel)])
-            .0,
+        s.post_basliklarla(
+            "/api/oturum",
+            istek(),
+            &[("Origin", &yerel), (ANAHTAR_BASLIGI, ANAHTAR)]
+        )
+        .0,
         200
     );
 }
@@ -337,6 +318,17 @@ fn birakilan_kilit_yeniden_dagitilir_eski_sahibi_bitiremez() {
 }
 
 #[test]
+fn anahtarsiz_ya_da_yanlis_anahtarli_istek_reddedilir() {
+    let s = baslat();
+    for basliklar in [&[][..], &[(ANAHTAR_BASLIGI, "yanlis")][..]] {
+        for yol in ["/api/oturum", "/api/gorev", "/api/dur"] {
+            assert_eq!(s.post_basliklarla(yol, kimlik("a", "p"), basliklar).0, 401);
+        }
+    }
+    assert_eq!(s.get("/api/surum")["surum"], env!("CARGO_PKG_VERSION"));
+}
+
+#[test]
 fn liste_projeleri_ve_yalniz_bu_projenin_acik_mesajlarini_verir() {
     let s = baslat();
     s.kaydet("a", "p");
@@ -345,12 +337,7 @@ fn liste_projeleri_ve_yalniz_bu_projenin_acik_mesajlarini_verir() {
     let bekleyen = s.mesaj("p", None);
     s.mesaj("q", None);
     s.post(&format!("/api/mesaj/{alinan}/al"), kimlik("a", "p"));
-    let liste: Value = ureq::get(format!("{}/api/liste?proje=p", s.kok))
-        .call()
-        .unwrap()
-        .body_mut()
-        .read_json()
-        .unwrap();
+    let liste = s.get("/api/liste?proje=p");
     assert_eq!(liste["projeler"], json!(["p", "q"]));
     let idler: Vec<_> = liste["mesajlar"]
         .as_array()

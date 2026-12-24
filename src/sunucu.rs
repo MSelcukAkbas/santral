@@ -1,4 +1,9 @@
-use crate::depo::{AlmaSonucu, BitirmeSonucu, Depo, Mesaj, Oturum, YeniMesaj};
+use crate::ayar::{self, Ayar};
+use crate::depo::{AlmaSonucu, BitirmeSonucu, Depo, Oturum, Teslim, YeniMesaj};
+use crate::gorev::Gorev;
+use crate::hesap::{CagiranHesap, Defter, ayni_mi, kota_notu};
+use crate::isci::{self, Isciler};
+use crate::{metin, rastgele};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -8,28 +13,56 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::path::{Path as Yol, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 
-pub const VARSAYILAN_PORT: u16 = 4717;
 const BEKLEME_SURESI: Duration = Duration::from_secs(25);
+const KAPANMA_SURESI: Duration = Duration::from_secs(10);
 const ARAYUZ_PROJESI: &str = "test page";
+pub const ANAHTAR_BASLIGI: &str = "x-santral-key";
+const ANAHTAR_DOSYASI: &str = "key";
 
-struct Ic {
-    depo: Depo,
+pub struct Ic {
+    pub depo: Depo,
     bekleyenler: HashMap<String, String>,
 }
 
-struct Durum {
-    ic: Mutex<Ic>,
-    degisim: watch::Sender<()>,
+pub struct Durum {
+    pub ic: Mutex<Ic>,
+    pub degisim: watch::Sender<()>,
+    pub defter: Defter,
+    pub isciler: Isciler,
+    pub ev: PathBuf,
+    anahtar: String,
+    kota_okunuyor: AtomicBool,
     port: u16,
 }
 
-type Ortak = Arc<Durum>;
+pub type Ortak = Arc<Durum>;
+
+pub fn anahtar_oku(ev: &Yol) -> Option<String> {
+    let a = std::fs::read_to_string(ev.join(ANAHTAR_DOSYASI)).ok()?;
+    Some(a.trim().to_string()).filter(|a| !a.is_empty())
+}
+
+fn anahtar_kur(ev: &Yol) -> Result<String, String> {
+    if let Some(a) = anahtar_oku(ev) {
+        return Ok(a);
+    }
+    let a = rastgele::onaltilik(64);
+    std::fs::write(ev.join(ANAHTAR_DOSYASI), &a)
+        .map_err(|e| format!("Could not write the key file: {e}"))?;
+    Ok(a)
+}
+
+pub fn sayfa_adresi(port: u16, anahtar: &str) -> String {
+    format!("http://127.0.0.1:{port}/#{anahtar}")
+}
 
 struct Hata(StatusCode, Value);
 
@@ -57,33 +90,54 @@ impl IntoResponse for Hata {
 type Sonuc = Result<Json<Value>, Hata>;
 
 pub fn calistir() -> Result<(), String> {
-    let port = match std::env::var("SANTRAL_PORT") {
-        Ok(p) => p
-            .parse()
-            .map_err(|_| format!("Invalid SANTRAL_PORT: {p}"))?,
-        Err(_) => VARSAYILAN_PORT,
+    let mut arg = std::env::args_os().skip(2);
+    let ev = arg.next().map_or_else(ayar::ev, PathBuf::from);
+    let port = match arg.next().and_then(|p| p.into_string().ok()) {
+        Some(p) => p.parse().map_err(|_| format!("Invalid port: {p}"))?,
+        None => ayar::port()?,
     };
-    let yol = std::env::var("SANTRAL_DB").unwrap_or_else(|_| "santral.db".into());
-    let depo = Depo::ac(&yol).map_err(|e| format!("Could not open {yol}: {e}"))?;
+    std::fs::create_dir_all(&ev).map_err(|e| format!("{}: {e}", ev.display()))?;
     let calisma = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     calisma.block_on(async {
         let dinleyici = TcpListener::bind(("127.0.0.1", port))
             .await
             .map_err(|e| format!("Could not listen on 127.0.0.1:{port}: {e}"))?;
-        println!("Santral is ready: http://127.0.0.1:{port}  (data: {yol})");
-        sun(dinleyici, depo).await.map_err(|e| e.to_string())
+        let yol =
+            std::env::var_os("SANTRAL_DB").map_or_else(|| ev.join("santral.db"), PathBuf::from);
+        let depo = Depo::ac(&yol.to_string_lossy())
+            .map_err(|e| format!("Could not open {}: {e}", yol.display()))?;
+        let anahtar = anahtar_kur(&ev)?;
+        println!(
+            "Santral is ready: {}  (data: {})",
+            sayfa_adresi(port, &anahtar),
+            yol.display()
+        );
+        sun(dinleyici, depo, ev, anahtar).await
     })
 }
 
-pub async fn sun(dinleyici: TcpListener, depo: Depo) -> std::io::Result<()> {
+pub async fn sun(
+    dinleyici: TcpListener,
+    depo: Depo,
+    ev: PathBuf,
+    anahtar: String,
+) -> Result<(), String> {
+    let port = dinleyici.local_addr().map_err(|e| e.to_string())?.port();
     let durum = Arc::new(Durum {
         ic: Mutex::new(Ic {
             depo,
             bekleyenler: HashMap::new(),
         }),
         degisim: watch::Sender::new(()),
-        port: dinleyici.local_addr()?.port(),
+        defter: Defter::default(),
+        isciler: Isciler::default(),
+        ev,
+        anahtar,
+        kota_okunuyor: AtomicBool::new(false),
+        port,
     });
+    isci::baslat(durum.clone())?;
+    let (dur, mut durdu) = watch::channel(false);
     let uygulama = Router::new()
         .route("/", get(|| async { Html(include_str!("ui/index.html")) }))
         .route(
@@ -115,21 +169,52 @@ pub async fn sun(dinleyici: TcpListener, depo: Depo) -> std::io::Result<()> {
         .route("/api/nabiz", post(nabiz))
         .route("/api/teslim", post(teslim))
         .route("/api/bekle", post(bekle))
+        .route("/api/onay", post(onayla))
+        .route("/api/gorev", post(gorev_ver))
+        .route("/api/gorev/{id}", get(gorev_oku))
+        .route("/api/gorev/{id}/iptal", post(gorev_iptal))
+        .route("/api/surum", get(surum))
+        .route("/api/dur", post(move |d| kapan(d, dur)))
         .layer(middleware::from_fn_with_state(durum.clone(), yalniz_yerel))
         .with_state(durum);
-    axum::serve(dinleyici, uygulama).await
+    tokio::select! {
+        s = axum::serve(dinleyici, uygulama) => s.map_err(|e| e.to_string()),
+        _ = durdu.wait_for(|d| *d) => {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            Ok(())
+        }
+    }
+}
+
+async fn surum() -> Json<Value> {
+    Json(json!({ "surum": env!("CARGO_PKG_VERSION") }))
+}
+
+async fn kapan(State(d): State<Ortak>, dur: watch::Sender<bool>) -> Sonuc {
+    let _ = tokio::task::spawn_blocking(move || d.isciler.kapat(KAPANMA_SURESI)).await;
+    dur.send_replace(true);
+    Ok(Json(json!({})))
 }
 
 async fn yalniz_yerel(State(d): State<Ortak>, istek: Request, sonraki: Next) -> Response {
-    if yerel_mi(istek.headers(), d.port) {
-        sonraki.run(istek).await
-    } else {
-        Hata::yeni(
+    if !yerel_mi(istek.headers(), d.port) {
+        return Hata::yeni(
             StatusCode::FORBIDDEN,
             "Only clients on this computer can connect.",
         )
-        .into_response()
+        .into_response();
     }
+    let yol = istek.uri().path();
+    let korunan = yol.starts_with("/api/") && yol != "/api/surum";
+    let anahtar = istek.headers().get(ANAHTAR_BASLIGI);
+    if korunan && anahtar.is_none_or(|a| a.as_bytes() != d.anahtar.as_bytes()) {
+        return Hata::yeni(
+            StatusCode::UNAUTHORIZED,
+            "The key is missing or wrong. Open the page with the address that `santral page` prints.",
+        )
+        .into_response();
+    }
+    sonraki.run(istek).await
 }
 
 fn yerel_mi(basliklar: &HeaderMap, port: u16) -> bool {
@@ -149,12 +234,43 @@ async fn durum_ver(State(d): State<Ortak>) -> Sonuc {
         "projeler": ic.depo.projeler()?,
         "oturumlar": ic.depo.oturumlar()?,
         "mesajlar": ic.depo.mesajlar()?,
+        "gorevler": ic.depo.son_gorevler()?,
     })))
 }
 
-async fn oturum_kaydet(State(d): State<Ortak>, Json(o): Json<Oturum>) -> Sonuc {
-    d.ic.lock().unwrap().depo.oturum_kaydet(&o)?;
-    Ok(Json(json!({ "proje": o.proje })))
+#[derive(Deserialize)]
+struct HesapliIstek {
+    #[serde(flatten)]
+    oturum: Oturum,
+    #[serde(default)]
+    hesap: Option<CagiranHesap>,
+}
+
+async fn oturum_kaydet(State(d): State<Ortak>, Json(istek): Json<HesapliIstek>) -> Sonuc {
+    d.ic.lock().unwrap().depo.oturum_kaydet(&istek.oturum)?;
+    kotalari_tazele(&d, istek.hesap);
+    Ok(Json(json!({ "proje": istek.oturum.proje })))
+}
+
+/// Without a known asker (a heartbeat) no account gets a renewal request, only usage is read.
+fn kotalari_tazele(d: &Ortak, cagiran: Option<CagiranHesap>) {
+    if d.kota_okunuyor.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let d = d.clone();
+    std::thread::spawn(move || {
+        if let Ok(ayar) = Ayar::oku(&d.ev) {
+            for h in &ayar.hesaplar {
+                match &cagiran {
+                    Some(c) if !ayni_mi(h, c) => {
+                        d.defter.oku(&ayar, h, &d.ev);
+                    }
+                    c => d.defter.yalniz_sorgula(&ayar, h, &d.ev, c.is_none()),
+                }
+            }
+        }
+        d.kota_okunuyor.store(false, Ordering::SeqCst);
+    });
 }
 
 async fn ayril(State(d): State<Ortak>, Json(o): Json<Oturum>) -> Sonuc {
@@ -315,17 +431,79 @@ async fn kilidi_birak(State(d): State<Ortak>, Path(id): Path<i64>) -> Sonuc {
 }
 
 async fn nabiz(State(d): State<Ortak>, Json(o): Json<Oturum>) -> Sonuc {
+    kotalari_tazele(&d, None);
     let ic = d.ic.lock().unwrap();
     let o = ic.depo.surecteki_guncel_oturum(o)?;
     ic.depo.nabiz(&o.oturum)?;
     Ok(Json(json!({})))
 }
 
-async fn teslim(State(d): State<Ortak>, Json(o): Json<Oturum>) -> Sonuc {
-    let mut ic = d.ic.lock().unwrap();
-    ic.depo.oturum_kaydet(&o)?;
-    let mesaj = ic.depo.siradakini_teslim_et(&o)?;
-    Ok(Json(json!({ "mesaj": mesaj })))
+fn teslim_govdesi(t: Option<&Teslim>) -> Value {
+    let Some(t) = t else {
+        return json!({ "durum": "bos" });
+    };
+    let (ad, icerik) = match t {
+        Teslim::Sonuc(m) | Teslim::Mesaj(m) => ("mesaj", json!(m)),
+        Teslim::Bildirim(b) => ("bildirim", json!(b)),
+    };
+    json!({ "durum": "mesaj", ad: icerik, "metin": metin::teslim(t), "onay": t.onay_kodu() })
+}
+
+async fn teslim(State(d): State<Ortak>, Json(istek): Json<HesapliIstek>) -> Sonuc {
+    let teslim = {
+        let mut ic = d.ic.lock().unwrap();
+        ic.depo.oturum_kaydet(&istek.oturum)?;
+        ic.depo.siradakini_teslim_et(&istek.oturum)?
+    };
+    let mut govde = teslim_govdesi(teslim.as_ref());
+    if let Some(hesap) = &istek.hesap {
+        let not = Ayar::oku(&d.ev)
+            .ok()
+            .and_then(|a| kota_notu(&a, &d.defter, hesap));
+        govde["kota"] = json!(not);
+        kotalari_tazele(&d, istek.hesap);
+    }
+    Ok(Json(govde))
+}
+
+#[derive(Deserialize)]
+struct OnayIstegi {
+    oturum: String,
+    onay: String,
+}
+
+async fn onayla(State(d): State<Ortak>, Json(istek): Json<OnayIstegi>) -> Sonuc {
+    let oldu =
+        d.ic.lock()
+            .unwrap()
+            .depo
+            .teslimi_onayla(&istek.oturum, &istek.onay)?;
+    Ok(Json(json!({ "onaylandi": oldu })))
+}
+
+#[derive(Deserialize)]
+struct GorevIstegi {
+    oturum: Oturum,
+    hesap: CagiranHesap,
+    gorev: Gorev,
+}
+
+async fn gorev_ver(State(d): State<Ortak>, Json(istek): Json<GorevIstegi>) -> Sonuc {
+    let k = isci::olustur(&d, istek.oturum, istek.hesap, istek.gorev)
+        .map_err(|e| Hata::yeni(StatusCode::UNPROCESSABLE_ENTITY, e))?;
+    Ok(Json(json!({ "id": k.id })))
+}
+
+async fn gorev_oku(State(d): State<Ortak>, Path(id): Path<String>) -> Sonuc {
+    let k = d.ic.lock().unwrap().depo.gorev(&id)?;
+    k.map(|k| Json(json!(k)))
+        .ok_or_else(|| Hata::yeni(StatusCode::NOT_FOUND, format!("There is no job {id}.")))
+}
+
+async fn gorev_iptal(State(d): State<Ortak>, Path(id): Path<String>) -> Sonuc {
+    let ne = isci::iptal(&d, &id).map_err(|e| Hata::yeni(StatusCode::CONFLICT, e))?;
+    d.degisim.send_replace(());
+    Ok(Json(json!({ "sonuc": format!("Job {id} {ne}.") })))
 }
 
 #[derive(Deserialize)]
@@ -337,7 +515,7 @@ struct BekleIstegi {
 }
 
 enum Yoklama {
-    Mesaj(Box<Mesaj>),
+    Teslim(Box<Teslim>),
     Devredildi,
     Bos,
 }
@@ -349,7 +527,7 @@ impl Durum {
             return Ok(Yoklama::Devredildi);
         }
         Ok(match ic.depo.siradakini_teslim_et(&istek.oturum)? {
-            Some(m) => Yoklama::Mesaj(Box::new(m)),
+            Some(t) => Yoklama::Teslim(Box::new(t)),
             None => Yoklama::Bos,
         })
     }
@@ -374,12 +552,12 @@ async fn bekle(State(d): State<Ortak>, Json(istek): Json<BekleIstegi>) -> Sonuc 
     loop {
         degisim.borrow_and_update();
         match d.yokla(&istek)? {
-            Yoklama::Mesaj(m) => return Ok(Json(json!({ "durum": "mesaj", "mesaj": m }))),
+            Yoklama::Teslim(t) => return Ok(Json(teslim_govdesi(Some(&t)))),
             Yoklama::Devredildi => return Ok(Json(json!({ "durum": "devredildi" }))),
             Yoklama::Bos => {}
         }
         if timeout_at(son, degisim.changed()).await.is_err() {
-            return Ok(Json(json!({ "durum": "bos" })));
+            return Ok(Json(teslim_govdesi(None)));
         }
     }
 }

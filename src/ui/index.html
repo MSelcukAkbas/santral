@@ -33,7 +33,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--baslik); outline-offset: 2px; }
 #sonuc:empty { display: none; }
 ul { list-style: none; padding: 0; }
-#oturumlar li, #mesajlar li { border-top: 1px solid var(--cizgi); padding-block: var(--s-4); }
+#oturumlar li, #mesajlar li, #gorevler li { border-top: 1px solid var(--cizgi); padding-block: var(--s-4); }
 #oturumlar li { display: flex; justify-content: space-between; gap: var(--s-4); padding-block: var(--s-3); }
 #oturumlar li > :last-child { white-space: nowrap; }
 .ust { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s-4); margin-bottom: var(--s-1); }
@@ -84,17 +84,28 @@ dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
       <ul id="oturumlar"></ul>
     </section>
   </div>
-  <section>
-    <h2>Messages</h2>
-    <ul id="mesajlar"></ul>
-  </section>
+  <div class="yan">
+    <section>
+      <h2>Background jobs</h2>
+      <ul id="gorevler"></ul>
+    </section>
+    <section>
+      <h2>Messages</h2>
+      <ul id="mesajlar"></ul>
+    </section>
+  </div>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
 const form = $("form");
 const hedef = form.elements.hedef_proje;
 const DURUM_ADI = { acik: "open", dustu: "dropped", kapandi: "closed" };
-let sonVeri = "";
+let sonVeri = "", sonGorevler = "";
+if (location.hash.length > 1) {
+  sessionStorage.setItem("anahtar", location.hash.slice(1));
+  history.replaceState(null, "", location.pathname);
+}
+const iste = (yol, secenek = {}) => fetch(yol, { ...secenek, headers: { "Content-Type": "application/json", "x-santral-key": sessionStorage.getItem("anahtar") ?? "" } });
 
 function oge(ad, metin, sinif) {
   const e = document.createElement(ad);
@@ -119,7 +130,7 @@ function birakDugmesi(m, alanDurumu) {
     if (alanDurumu === "acik" && !confirm("The session that claimed this job is still open. If you release the lock, two sessions may do the same job. Release it?")) return;
     dugme.disabled = true;
     try {
-      const yanit = await fetch(`/api/mesaj/${m.id}/birak`, { method: "POST" });
+      const yanit = await iste(`/api/mesaj/${m.id}/birak`, { method: "POST" });
       if (!yanit.ok) $("baglanti").textContent = (await yanit.json()).hata;
     } finally {
       yenile();
@@ -143,6 +154,39 @@ function mesajOgesi(m, durumlar) {
   return li;
 }
 
+function iptalDugmesi(g) {
+  const dugme = oge("button", "Cancel", "ikincil");
+  dugme.type = "button";
+  dugme.addEventListener("click", async () => {
+    if (!confirm("Stop this job? Its worktree stays.")) return;
+    dugme.disabled = true;
+    try {
+      const yanit = await iste(`/api/gorev/${g.id}/iptal`, { method: "POST" });
+      if (!yanit.ok) $("baglanti").textContent = (await yanit.json()).hata;
+    } finally {
+      yenile();
+    }
+  });
+  return dugme;
+}
+
+function gorevOgesi(g) {
+  const li = oge("li"), ust = oge("div", undefined, "ust"), dl = oge("dl"), s = g.sonuc;
+  const etiket = s?.accepted ? "accepted" : g.durum === "done" ? "rejected" : g.durum;
+  const sinif = s ? "kilit bitti" : ["running", "verifying"].includes(g.durum) ? "kilit alindi" : "kilit";
+  ust.append(oge("h3", g.istek.goal?.what ?? g.id), oge("span", etiket, sinif));
+  const bilgi = [g.id, g.istek.role, g.hesap, g.veren_proje, saat(g.olusturma), g.maliyet ? `$${g.maliyet.toFixed(3)}` : ""];
+  li.append(ust, oge("p", bilgi.filter(Boolean).join(" · "), "kucuk"));
+  const satir = (ad, deger) => deger && dl.append(oge("dt", ad), oge("dd", deger));
+  satir("Status", g.olay);
+  satir("Summary", s?.output?.summary);
+  satir("Rejected", s?.rejections?.join("\n"));
+  satir("Worktree", g.worktree);
+  li.append(dl);
+  if (!s) li.append(iptalDugmesi(g));
+  return li;
+}
+
 function doldur(id, ogeler, bosMetin) {
   $(id).replaceChildren(...(ogeler.length ? ogeler : [oge("li", bosMetin, "kucuk")]));
 }
@@ -157,7 +201,11 @@ function hedefleriYaz(projeler) {
 
 async function yenile() {
   try {
-    const yanit = await fetch("/api/durum");
+    const yanit = await iste("/api/durum");
+    if (yanit.status === 401) {
+      $("baglanti").textContent = "Open this page with the address that `santral page` prints.";
+      return;
+    }
     if (!yanit.ok) throw new Error(yanit.status);
     const veri = await yanit.json();
     $("baglanti").textContent = "Server is running · refreshes every second";
@@ -167,6 +215,9 @@ async function yenile() {
     const mesajlar = JSON.stringify([veri.mesajlar, durumlar]);
     if (mesajlar !== sonVeri) doldur("mesajlar", veri.mesajlar.map((m) => mesajOgesi(m, durumlar)), "No messages yet.");
     sonVeri = mesajlar;
+    const gorevler = JSON.stringify(veri.gorevler);
+    if (gorevler !== sonGorevler) doldur("gorevler", veri.gorevler.map(gorevOgesi), "No jobs yet.");
+    sonGorevler = gorevler;
   } catch {
     $("baglanti").textContent = "Cannot reach the server, retrying…";
   }
@@ -175,9 +226,8 @@ async function yenile() {
 form.addEventListener("submit", async (olay) => {
   olay.preventDefault();
   try {
-    const yanit = await fetch("/api/mesaj", {
+    const yanit = await iste("/api/mesaj", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(Object.fromEntries(new FormData(form))),
     });
     const govde = await yanit.json();

@@ -1,11 +1,12 @@
 use crate::depo::{Mesaj, Oturum, YeniMesaj};
-use crate::istemci::{arac_gonder, arac_oku, oturum_kur};
-use crate::metin;
+use crate::gorev::Gorev;
+use crate::istemci::{arac_gonder, arac_oku, nabiz_gonder, oturum_kur};
+use crate::{hesap, metin};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{ServerCapabilities, ServerConfig};
 use rmcp::{ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::time::Duration;
 
 const NABIZ_ARALIGI: Duration = Duration::from_secs(20);
@@ -43,6 +44,31 @@ pub struct BitirParametreleri {
     /// Short summary of what was done and the outcome; delivered to the session that asked (at most 4000 characters).
     #[serde(rename = "result")]
     sonuc: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct IsParametreleri {
+    /// Job id. Leave it out to list the recent jobs of this project.
+    #[serde(default)]
+    id: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct IptalParametreleri {
+    /// Id of the queued or running job.
+    id: String,
+}
+
+fn is_satiri(g: &Value) -> String {
+    let yaz = |ad: &str| g[ad].as_str().unwrap_or("-").to_string();
+    format!(
+        "{} {} {} (account {}): {}",
+        yaz("id"),
+        g["istek"]["role"].as_str().unwrap_or("-"),
+        yaz("durum"),
+        yaz("hesap"),
+        yaz("olay")
+    )
 }
 
 #[derive(Deserialize)]
@@ -126,13 +152,71 @@ impl Santral {
             p.id
         ))
     }
+
+    #[tool(
+        name = "delegate",
+        description = "Gives a job to a background Claude worker on another account and returns a job id at once. The result arrives on its own as a notice; do not wait or poll. \
+            Your own account's quota is never used: if the other accounts are full, the job waits. \
+            Roles: researcher (haiku; finds, changes nothing, the only one with web access), tester (opus; writes failing tests from the accept items and commits), coder (sonnet; makes them pass, may not change test files), reviewer (opus; checks a diff against the accept items). \
+            Every job needs role, project and goal. tester, coder and reviewer need accept; tester and coder also need scope.touch and verify; reviewer needs inputs.base_commit. \
+            Prefer one call with a chain (tester, then coder, then reviewer). Put the file:line places you already know into known. \
+            A writing role gets its own worktree and branch santral/<id>; Santral never deletes it, so remove it with git worktree remove after merging."
+    )]
+    fn isci_ver(&self, Parameters(g): Parameters<Gorev>) -> Result<String, String> {
+        let istek = json!({ "oturum": self.oturum, "hesap": hesap::cagiran(), "gorev": g });
+        let govde = arac_gonder("/api/gorev", &istek)?.sonuc()?;
+        Ok(format!(
+            "Job {} is in the queue. Its result arrives on its own; go on with other work.",
+            govde["id"].as_str().unwrap_or_default()
+        ))
+    }
+
+    #[tool(
+        name = "jobs",
+        description = "Shows background jobs: with id everything about one job, including its full result; without id the recent jobs of this project. Not needed to receive results."
+    )]
+    fn isler(&self, Parameters(p): Parameters<IsParametreleri>) -> Result<String, String> {
+        if let Some(id) = p.id {
+            let g = arac_oku(&format!("/api/gorev/{}", id.trim()), &[])?.sonuc()?;
+            let govde = if g["sonuc"].is_null() {
+                String::new()
+            } else {
+                format!("\n{:#}", g["sonuc"])
+            };
+            return Ok(format!("{}{govde}", is_satiri(&g)));
+        }
+        let durum = arac_oku("/api/durum", &[])?.sonuc()?;
+        let satirlar: Vec<String> = durum["gorevler"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|g| g["veren_proje"] == self.oturum.proje.as_str())
+            .take(15)
+            .map(is_satiri)
+            .collect();
+        Ok(if satirlar.is_empty() {
+            "No jobs in this project yet.".into()
+        } else {
+            satirlar.join("\n")
+        })
+    }
+
+    #[tool(
+        name = "cancel",
+        description = "Stops a queued or running background job. Do not cancel a waiting job unless the user asks."
+    )]
+    fn iptal(&self, Parameters(p): Parameters<IptalParametreleri>) -> Result<String, String> {
+        let g = arac_gonder(&format!("/api/gorev/{}/iptal", p.id.trim()), &json!({}))?.sonuc()?;
+        Ok(g["sonuc"].as_str().unwrap_or("Cancelled.").to_string())
+    }
 }
 
 #[tool_handler]
 impl ServerHandler for Santral {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "Messaging between Claude sessions, addressed by project. Send a message only when the user asks. \
+            "Messaging between Claude sessions, addressed by project, and background workers on the user's other Claude accounts. \
+             Use delegate for heavy reading, tests, coding or reviews that would cost this session much quota. Send a message only when the user asks. \
              Call claim before working on an incoming message; if it is already claimed, do not start. Call finish when the job is done.",
         )
     }
@@ -155,7 +239,7 @@ pub fn calistir() -> Result<(), String> {
     let nabiz_kimligi = santral.oturum.clone();
     std::thread::spawn(move || {
         loop {
-            let _ = arac_gonder("/api/nabiz", &nabiz_kimligi);
+            nabiz_gonder(&nabiz_kimligi);
             std::thread::sleep(NABIZ_ARALIGI);
         }
     });
